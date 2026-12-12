@@ -276,22 +276,15 @@ class KamarService {
     }
   }
 
-  /// Menyetujui booking oleh owner:
-  /// 1. Ubah status booking menjadi 'disetujui'
-  /// 2. Otomatis ubah status kamar terkait menjadi 'terisi'
-  Future<void> setujuiBooking({
-    required String bookingId,
-    required String kamarId,
-  }) async {
-    try {
-      await _supabase
-          .from('booking')
-          .update({'status': 'disetujui'}).eq('id', bookingId);
+  /// Setujui booking. Semua langkah jalan sekaligus di database
+  /// (lihat supabase/06_booking.sql).
+  Future<void> setujuiBooking({required String bookingId}) async {
+    await _supabase.rpc('setujui_booking', params: {'p_booking_id': bookingId});
+  }
 
-      await _supabase.from('kamar').update({'status': 'terisi'}).eq('id', kamarId);
-    } catch (e) {
-      throw Exception('Gagal menyetujui booking: $e');
-    }
+  /// Penghuni keluar: booking jadi 'selesai', kamar jadi 'kosong'.
+  Future<void> checkoutBooking({required String bookingId}) async {
+    await _supabase.rpc('checkout_booking', params: {'p_booking_id': bookingId});
   }
 
   /// Menolak booking oleh owner: ubah status booking menjadi 'ditolak'

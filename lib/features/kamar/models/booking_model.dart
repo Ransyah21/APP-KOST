@@ -65,6 +65,8 @@ class BookingModel {
   bool get isDisetujui => status.toLowerCase() == 'disetujui';
   bool get isDitolak => status.toLowerCase() == 'ditolak';
 
+  bool get isSelesai => status.toLowerCase() == 'selesai';
+
   // Helper label status bahasa Indonesia
   String get statusLabel {
     switch (status.toLowerCase()) {
@@ -72,6 +74,8 @@ class BookingModel {
         return 'Disetujui';
       case 'ditolak':
         return 'Ditolak';
+      case 'selesai':
+        return 'Selesai';
       default:
         return 'Pending';
     }

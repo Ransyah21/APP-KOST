@@ -76,7 +76,6 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
       try {
         await _kamarService.setujuiBooking(
           bookingId: booking.id,
-          kamarId: booking.kamarId,
         );
 
         if (mounted) {
@@ -104,6 +103,39 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
           setState(() => _processingBookingId = null);
         }
       }
+    }
+  }
+
+  Future<void> _konfirmasiCheckout(BookingModel booking) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Penghuni keluar?'),
+        content: Text('${booking.nama} selesai sewa dan kamar jadi kosong.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Ya'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _processingBookingId = booking.id);
+    try {
+      await _kamarService.checkoutBooking(bookingId: booking.id);
+      if (mounted) _refreshData();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Gagal: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => _processingBookingId = null);
     }
   }
 
@@ -288,7 +320,7 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
 
   // Filter Chip Bar
   Widget _buildFilterBar() {
-    final filters = ['Semua', 'Pending', 'Disetujui', 'Ditolak'];
+    final filters = ['Semua', 'Pending', 'Disetujui', 'Ditolak', 'Selesai'];
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       color: Colors.white,
@@ -342,6 +374,10 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
       badgeBg = Colors.red.shade50;
       badgeText = Colors.red.shade700;
       badgeIcon = Icons.cancel_outlined;
+    } else if (booking.isSelesai) {
+      badgeBg = Colors.grey.shade100;
+      badgeText = Colors.grey.shade700;
+      badgeIcon = Icons.logout;
     } else {
       badgeBg = Colors.orange.shade50;
       badgeText = Colors.orange.shade800;
@@ -462,6 +498,18 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
               ),
             ),
 
+            if (isDisetujui) ...[
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: isBusy ? null : () => _konfirmasiCheckout(booking),
+                  icon: const Icon(Icons.logout, size: 18),
+                  label: const Text('Penghuni Keluar'),
+                ),
+              ),
+            ],
+
             // Tombol Aksi (Setujui / Tolak) jika status masih Pending
             if (isPending) ...[
               const SizedBox(height: 14),
@@ -523,6 +571,9 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
     if (booking.isDisetujui) {
       return 'Halo ${booking.nama}, pengajuan sewa Kamar $kamar Anda DISETUJUI. '
           'Rencana masuk: ${booking.tanggalMasukFormatted}.';
+    }
+    if (booking.isSelesai) {
+      return 'Halo ${booking.nama}, terima kasih sudah menyewa Kamar $kamar.';
     }
     if (booking.isDitolak) {
       return 'Halo ${booking.nama}, mohon maaf pengajuan sewa Kamar $kamar '
