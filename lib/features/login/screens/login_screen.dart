@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../ui/tema.dart';
 
 import '../core/app_theme.dart';
 import '../core/validators.dart';
@@ -49,6 +50,7 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     final tema = Theme.of(context);
     return Scaffold(
+      appBar: const HeaderLengkung('Selamat datang'),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -129,7 +131,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   builder: (_) => const RegisterScreen(),
                                 ),
                               ),
-                      child: const Text('Belum punya akun? Daftar sebagai penghuni'),
+                      child: const Text('Belum punya akun? Daftar sekarang'),
                     ),
                   ],
                 ),

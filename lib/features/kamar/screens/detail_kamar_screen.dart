@@ -2,7 +2,10 @@
 
 import 'package:flutter/material.dart';
 import '../models/kamar_model.dart';
+import '../models/pengaturan_model.dart';
 import '../services/kamar_service.dart';
+import '../utils/fasilitas_helper.dart';
+import '../utils/wa_helper.dart';
 import 'form_kamar_screen.dart';
 import 'form_sewa_screen.dart';
 
@@ -23,8 +26,10 @@ class DetailKamarScreen extends StatefulWidget {
 class _DetailKamarScreenState extends State<DetailKamarScreen> {
   final KamarService _kamarService = KamarService();
   late KamarModel _currentKamar;
+  PengaturanKos? _pengaturanKos;
   bool _isLoading = false;
   bool _isDeleting = false;
+  bool _sudahPunyaKamarAktif = false;
 
   // Controller & index untuk slider banyak foto
   late final PageController _pageController;
@@ -35,6 +40,7 @@ class _DetailKamarScreenState extends State<DetailKamarScreen> {
     super.initState();
     _currentKamar = widget.kamar;
     _pageController = PageController();
+    _loadPengaturan();
   }
 
   @override
@@ -43,15 +49,36 @@ class _DetailKamarScreenState extends State<DetailKamarScreen> {
     super.dispose();
   }
 
+  // Memuat data info kos untuk nomor WhatsApp pemilik
+  Future<void> _loadPengaturan() async {
+    try {
+      final pengaturan = await _kamarService.getPengaturanKos();
+      final sudahPunya =
+          widget.isOwner ? false : await _kamarService.hasActiveBookingSaya();
+      if (mounted) {
+        setState(() {
+          _pengaturanKos = pengaturan;
+          _sudahPunyaKamarAktif = sudahPunya;
+        });
+      }
+    } catch (_) {
+      // Abaikan error background load agar tidak mengganggu tampilan detail kamar
+    }
+  }
+
   // Fungsi untuk memuat ulang data kamar jika ada perubahan data
   Future<void> _refreshDetail() async {
     setState(() => _isLoading = true);
     try {
       final updated = await _kamarService.getDetailKamar(_currentKamar.id);
-      if (updated != null && mounted) {
+      final updatedPengaturan = await _kamarService.getPengaturanKos();
+      if (mounted) {
         setState(() {
-          _currentKamar = updated;
-          _currentFotoIndex = 0;
+          if (updated != null) {
+            _currentKamar = updated;
+            _currentFotoIndex = 0;
+          }
+          _pengaturanKos = updatedPengaturan;
         });
       }
     } catch (e) {
@@ -141,31 +168,6 @@ class _DetailKamarScreenState extends State<DetailKamarScreen> {
         ),
       ),
     );
-  }
-
-  // Helper untuk menentukan icon fasilitas secara otomatis berdasarkan kata kunci
-  IconData _getIconForFasilitas(String name) {
-    final lower = name.toLowerCase();
-    if (lower.contains('ac') || lower.contains('pendingin')) {
-      return Icons.ac_unit;
-    } else if (lower.contains('wifi') || lower.contains('internet')) {
-      return Icons.wifi;
-    } else if (lower.contains('mandi') || lower.contains('toilet') || lower.contains('water heater')) {
-      return Icons.bathtub_outlined;
-    } else if (lower.contains('kasur') || lower.contains('bed') || lower.contains('springbed')) {
-      return Icons.bed_outlined;
-    } else if (lower.contains('lemari')) {
-      return Icons.door_sliding_outlined;
-    } else if (lower.contains('meja') || lower.contains('kursi') || lower.contains('belajar')) {
-      return Icons.desk_outlined;
-    } else if (lower.contains('tv') || lower.contains('televisi')) {
-      return Icons.tv;
-    } else if (lower.contains('dapur') || lower.contains('kitchen')) {
-      return Icons.soup_kitchen_outlined;
-    } else if (lower.contains('parkir') || lower.contains('motor') || lower.contains('mobil')) {
-      return Icons.local_parking_outlined;
-    }
-    return Icons.check_circle_outline;
   }
 
   @override
@@ -303,7 +305,7 @@ class _DetailKamarScreenState extends State<DetailKamarScreen> {
 
             const SizedBox(height: 10),
 
-            // 4. Fasilitas Kamar
+            // 4. Fasilitas Kamar (Menggunakan FasilitasHelper.iconUntukFasilitas)
             Container(
               color: Colors.white,
               width: double.infinity,
@@ -357,7 +359,7 @@ class _DetailKamarScreenState extends State<DetailKamarScreen> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
-                                _getIconForFasilitas(fasilitas),
+                                FasilitasHelper.iconUntukFasilitas(fasilitas),
                                 size: 16,
                                 color: Colors.blue.shade800,
                               ),
@@ -531,7 +533,7 @@ class _DetailKamarScreenState extends State<DetailKamarScreen> {
               ),
             ),
 
-            const SizedBox(height: 100),
+            const SizedBox(height: 120),
           ],
         ),
       ),
@@ -729,47 +731,111 @@ class _DetailKamarScreenState extends State<DetailKamarScreen> {
     );
   }
 
-  // Tampilan tombol aksi untuk Calon Penghuni / Penyewa
+  // Tampilan tombol aksi untuk Calon Penghuni / Penyewa (dengan tombol WhatsApp Pemilik)
   Widget _buildPenyewaActionBar(BuildContext context, bool isKosong) {
-    return SizedBox(
-      height: 48,
-      child: ElevatedButton(
-        style: ElevatedButton.styleFrom(
-          backgroundColor: isKosong ? Colors.blue.shade700 : Colors.grey.shade400,
-          foregroundColor: Colors.white,
-          elevation: isKosong ? 2 : 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+    final String? noWa = _pengaturanKos?.noWa;
+    final bool hasWa = noWa != null && noWa.trim().isNotEmpty;
+
+    // Format pesan otomatis WhatsApp: "Halo, saya tertarik dengan Kamar [nomor] ([harga]). Apakah masih tersedia?"
+    final String pesanWa =
+        'Halo, saya tertarik dengan Kamar ${_currentKamar.nomor} (${_currentKamar.hargaFormatted}). Apakah masih tersedia?';
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // Tombol Outline WhatsApp Pemilik di atas tombol Ajukan Sewa
+        SizedBox(
+          height: 46,
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: hasWa ? Colors.green.shade700 : Colors.grey.shade500,
+              side: BorderSide(
+                color: hasWa ? Colors.green.shade600 : Colors.grey.shade300,
+                width: 1.5,
+              ),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            onPressed: hasWa
+                ? () {
+                    WaHelper.bukaWhatsApp(
+                      context,
+                      nomor: noWa,
+                      pesan: pesanWa,
+                    );
+                  }
+                : null,
+            icon: Icon(
+              Icons.chat_outlined,
+              size: 18,
+              color: hasWa ? Colors.green.shade700 : Colors.grey.shade400,
+            ),
+            label: Text(
+              hasWa ? 'Hubungi Pemilik via WhatsApp' : 'Kontak pemilik belum tersedia',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.bold,
+                color: hasWa ? Colors.green.shade800 : Colors.grey.shade500,
+              ),
+            ),
           ),
         ),
-        onPressed: isKosong
-            ? () async {
-                final result = await Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => FormSewaScreen(kamar: _currentKamar),
-                  ),
-                );
-                if (result == true) {
-                  _refreshDetail();
-                }
-              }
-            : null,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              isKosong ? Icons.assignment_turned_in_outlined : Icons.lock_outline,
-              size: 20,
+
+        const SizedBox(height: 10),
+
+        // Tombol Ajukan Sewa Kamar Ini (nonaktif jika penghuni sudah punya kamar aktif)
+        SizedBox(
+          height: 48,
+          width: double.infinity,
+          child: ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: (isKosong && !_sudahPunyaKamarAktif)
+                  ? Colors.blue.shade700
+                  : Colors.grey.shade400,
+              foregroundColor: Colors.white,
+              elevation: (isKosong && !_sudahPunyaKamarAktif) ? 2 : 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
-            const SizedBox(width: 8),
-            Text(
-              isKosong ? 'Ajukan Sewa Kamar Ini' : 'Kamar Sudah Terisi (Tidak Tersedia)',
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+            onPressed: (isKosong && !_sudahPunyaKamarAktif)
+                ? () async {
+                    final result = await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => FormSewaScreen(kamar: _currentKamar),
+                      ),
+                    );
+                    if (result == true) {
+                      _refreshDetail();
+                    }
+                  }
+                : null,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  (isKosong && !_sudahPunyaKamarAktif)
+                      ? Icons.assignment_turned_in_outlined
+                      : Icons.lock_outline,
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  _sudahPunyaKamarAktif
+                      ? 'Sudah Punya Kamar (Minta Pindah via WA)'
+                      : (isKosong
+                          ? 'Ajukan Sewa Kamar Ini'
+                          : 'Kamar Sudah Terisi (Tidak Tersedia)'),
+                  style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
-      ),
+      ],
     );
   }
 

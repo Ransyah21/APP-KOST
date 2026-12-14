@@ -2,34 +2,52 @@
 
 import 'dart:typed_data';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../models/kamar_model.dart';
 import '../models/booking_model.dart';
+import '../models/kamar_model.dart';
 import '../models/pengaturan_model.dart';
 
 class KamarService {
-  // Mengambil instance Supabase Client
   final SupabaseClient _supabase = Supabase.instance.client;
+
+  /// Mengambil kos_id aktif milik pengguna dari tabel `profiles`.
+  Future<String?> _resolveKosId([String? explicitKosId]) async {
+    if (explicitKosId != null && explicitKosId.isNotEmpty) {
+      return explicitKosId;
+    }
+    final uid = _supabase.auth.currentUser?.id;
+    if (uid == null) return null;
+
+    final prof = await _supabase
+        .from('profiles')
+        .select('kos_id')
+        .eq('id', uid)
+        .maybeSingle();
+    return prof?['kos_id']?.toString();
+  }
 
   // ==========================================
   // BAGIAN 1: MANAJEMEN KAMAR (CRUD & FETCH)
   // ==========================================
 
-  /// Mengambil semua data kamar dari tabel 'kamar'
-  /// Bisa difilter berdasarkan status ('kosong' atau 'terisi')
-  Future<List<KamarModel>> getDaftarKamar({String? statusFilter}) async {
+  Future<List<KamarModel>> getDaftarKamar({
+    String? statusFilter,
+    String? kosId,
+  }) async {
     try {
+      final resolvedKosId = await _resolveKosId(kosId);
       var query = _supabase.from('kamar').select();
 
-      // Tambahkan filter status jika dipilih
+      if (resolvedKosId != null) {
+        query = query.eq('kos_id', resolvedKosId);
+      }
+
       if (statusFilter != null &&
           statusFilter.isNotEmpty &&
           statusFilter.toLowerCase() != 'semua') {
         query = query.eq('status', statusFilter.toLowerCase());
       }
 
-      // Urutkan berdasarkan nomor kamar secara ascending
       final response = await query.order('nomor', ascending: true);
-
       final List<dynamic> data = response as List<dynamic>;
       return data
           .map((json) => KamarModel.fromJson(json as Map<String, dynamic>))
@@ -39,7 +57,6 @@ class KamarService {
     }
   }
 
-  /// Mendengarkan perubahan data secara realtime
   Stream<List<KamarModel>> streamDaftarKamar() {
     return _supabase
         .from('kamar')
@@ -48,7 +65,6 @@ class KamarService {
         .map((data) => data.map((json) => KamarModel.fromJson(json)).toList());
   }
 
-  /// Mengambil detail satu kamar berdasarkan ID
   Future<KamarModel?> getDetailKamar(String id) async {
     try {
       final response = await _supabase
@@ -64,8 +80,6 @@ class KamarService {
     }
   }
 
-  /// Upload satu foto kamar ke Supabase Storage bucket 'foto-kamar'
-  /// Menggunakan bytes (Uint8List) sehingga kompatibel untuk Web, Android, & iOS
   Future<String> uploadFotoKamar({
     required Uint8List bytes,
     required String fileName,
@@ -84,20 +98,18 @@ class KamarService {
             ),
           );
 
-      final publicUrl = _supabase.storage.from('foto-kamar').getPublicUrl(path);
-      return publicUrl;
+      return _supabase.storage.from('foto-kamar').getPublicUrl(path);
     } catch (e) {
       throw Exception('Gagal upload foto kamar: $e');
     }
   }
 
-  /// Upload banyak foto kamar sekaligus ke Supabase Storage (bucket 'foto-kamar')
   Future<List<String>> uploadBanyakFotoKamar({
     required List<Uint8List> listBytes,
     required List<String> listFileNames,
   }) async {
     try {
-      List<String> uploadedUrls = [];
+      final List<String> uploadedUrls = [];
       for (int i = 0; i < listBytes.length; i++) {
         final bytes = listBytes[i];
         final name = i < listFileNames.length ? listFileNames[i] : 'foto_$i.jpg';
@@ -110,7 +122,6 @@ class KamarService {
     }
   }
 
-  /// Upload foto denah ruangan ke bucket 'foto-kamar' dengan prefix 'denah_'
   Future<String> uploadDenahKamar({
     required Uint8List bytes,
     required String fileName,
@@ -128,16 +139,12 @@ class KamarService {
             ),
           );
 
-      final publicUrl = _supabase.storage.from('foto-kamar').getPublicUrl(path);
-      return publicUrl;
+      return _supabase.storage.from('foto-kamar').getPublicUrl(path);
     } catch (e) {
       throw Exception('Gagal upload denah ruangan: $e');
     }
   }
 
-  /// Menambah data kamar baru ke tabel 'kamar'
-  /// Menyimpan foto_urls, denah_url, dan foto_url (foto sampul = foto pertama)
-  /// Fasilitas disimpan sebagai String join(', ')
   Future<KamarModel> tambahKamar({
     required String nomor,
     required int harga,
@@ -146,11 +153,14 @@ class KamarService {
     List<String> fotoUrls = const [],
     String? denahUrl,
     String status = 'kosong',
+    String? kosId,
   }) async {
     try {
+      final resolvedKosId = await _resolveKosId(kosId);
       final String? fotoSampul = fotoUrls.isNotEmpty ? fotoUrls.first : null;
 
       final payload = {
+        if (resolvedKosId != null) 'kos_id': resolvedKosId,
         'nomor': nomor.trim(),
         'harga': harga,
         'deskripsi': deskripsi?.trim(),
@@ -161,8 +171,11 @@ class KamarService {
         'status': status.toLowerCase(),
       };
 
-      final response =
-          await _supabase.from('kamar').insert(payload).select().single();
+      final response = await _supabase
+          .from('kamar')
+          .insert(payload)
+          .select()
+          .single();
 
       return KamarModel.fromJson(response);
     } catch (e) {
@@ -170,7 +183,6 @@ class KamarService {
     }
   }
 
-  /// Memperbarui (edit) data kamar yang sudah ada
   Future<KamarModel> updateKamar({
     required String id,
     required String nomor,
@@ -208,7 +220,6 @@ class KamarService {
     }
   }
 
-  /// Menghapus data kamar berdasarkan ID
   Future<void> hapusKamar(String id) async {
     try {
       await _supabase.from('kamar').delete().eq('id', id);
@@ -221,19 +232,31 @@ class KamarService {
   // BAGIAN 2: MANAJEMEN BOOKING SEWA
   // ==========================================
 
-  /// Mengajukan sewa kamar (penghuni) ke tabel 'booking'
-  /// Default status adalah 'pending'
   Future<BookingModel> ajukanSewa({
     required String kamarId,
     String? userId,
+    String? kosId,
     required String nama,
     required String noHp,
     required DateTime tanggalMasuk,
   }) async {
     try {
+      final resolvedUserId = userId ?? _supabase.auth.currentUser?.id;
+      String? resolvedKosId = await _resolveKosId(kosId);
+
+      if (resolvedKosId == null) {
+        final kamarRow = await _supabase
+            .from('kamar')
+            .select('kos_id')
+            .eq('id', kamarId)
+            .maybeSingle();
+        resolvedKosId = kamarRow?['kos_id']?.toString();
+      }
+
       final payload = {
         'kamar_id': kamarId,
-        'user_id': userId, // null sementara sampai modul autentikasi siap
+        if (resolvedKosId != null) 'kos_id': resolvedKosId,
+        'user_id': resolvedUserId,
         'nama': nama.trim(),
         'no_hp': noHp.trim(),
         'tanggal_masuk': tanggalMasuk.toIso8601String().split('T').first,
@@ -252,11 +275,17 @@ class KamarService {
     }
   }
 
-  /// Mengambil daftar permohonan booking untuk owner
-  /// Bisa difilter berdasarkan status ('pending', 'disetujui', 'ditolak', 'semua')
-  Future<List<BookingModel>> getDaftarBooking({String? statusFilter}) async {
+  Future<List<BookingModel>> getDaftarBooking({
+    String? statusFilter,
+    String? kosId,
+  }) async {
     try {
+      final resolvedKosId = await _resolveKosId(kosId);
       var query = _supabase.from('booking').select('*, kamar(nomor)');
+
+      if (resolvedKosId != null) {
+        query = query.eq('kos_id', resolvedKosId);
+      }
 
       if (statusFilter != null &&
           statusFilter.isNotEmpty &&
@@ -264,9 +293,7 @@ class KamarService {
         query = query.eq('status', statusFilter.toLowerCase());
       }
 
-      // Urutkan permohonan booking terbaru di atas
       final response = await query.order('created_at', ascending: false);
-
       final List<dynamic> data = response as List<dynamic>;
       return data
           .map((json) => BookingModel.fromJson(json as Map<String, dynamic>))
@@ -276,41 +303,111 @@ class KamarService {
     }
   }
 
-  /// Setujui booking. Semua langkah jalan sekaligus di database
-  /// (lihat supabase/06_booking.sql).
-  Future<void> setujuiBooking({required String bookingId}) async {
-    await _supabase.rpc('setujui_booking', params: {'p_booking_id': bookingId});
+  /// Menyetujui booking secara atomik lewat RPC `setujui_booking`:
+  /// - Cek kamar masih 'kosong' (cegah double approve)
+  /// - Ubah status booking -> 'disetujui', kamar -> 'terisi'
+  /// - Tolak otomatis booking 'pending' lain di kamar yang sama
+  Future<void> setujuiBooking({
+    required String bookingId,
+    String? kamarId,
+  }) async {
+    try {
+      await _supabase.rpc('setujui_booking', params: {
+        'p_booking_id': bookingId,
+      });
+    } on PostgrestException catch (e) {
+      throw Exception(e.message);
+    } catch (e) {
+      throw Exception('Gagal menyetujui booking: $e');
+    }
   }
 
-  /// Penghuni keluar: booking jadi 'selesai', kamar jadi 'kosong'.
-  Future<void> checkoutBooking({required String bookingId}) async {
-    await _supabase.rpc('checkout_booking', params: {'p_booking_id': bookingId});
-  }
-
-  /// Menolak booking oleh owner: ubah status booking menjadi 'ditolak'
   Future<void> tolakBooking({required String bookingId}) async {
     try {
       await _supabase
           .from('booking')
-          .update({'status': 'ditolak'}).eq('id', bookingId);
+          .update({'status': 'ditolak'})
+          .eq('id', bookingId);
     } catch (e) {
       throw Exception('Gagal menolak booking: $e');
     }
   }
 
+  /// Check-out penghuni lewat RPC `checkout_booking`:
+  /// - Memastikan tidak ada tagihan belum lunas
+  /// - Ubah booking -> 'selesai' & kamar -> 'kosong'
+  Future<void> checkoutBooking({required String bookingId}) async {
+    try {
+      await _supabase.rpc('checkout_booking', params: {
+        'p_booking_id': bookingId,
+      });
+    } on PostgrestException catch (e) {
+      throw Exception(e.message);
+    } catch (e) {
+      throw Exception('Gagal memproses check-out penghuni: $e');
+    }
+  }
+
+  /// Memindahkan kamar penghuni aktif secara atomik lewat RPC `pindah_kamar`:
+  /// - Kamar lama -> 'kosong', kamar baru -> 'terisi'
+  /// - Menolak pending lain di kamar baru
+  Future<void> pindahKamar({
+    required String bookingId,
+    required String kamarBaruId,
+  }) async {
+    try {
+      await _supabase.rpc('pindah_kamar', params: {
+        'p_booking_id': bookingId,
+        'p_kamar_baru_id': kamarBaruId,
+      });
+    } on PostgrestException catch (e) {
+      throw Exception(e.message);
+    } catch (e) {
+      throw Exception('Gagal memindahkan kamar penghuni: $e');
+    }
+  }
+
+  /// Mengecek apakah user yang login saat ini sudah punya booking 'disetujui'.
+  Future<bool> hasActiveBookingSaya() async {
+    try {
+      final uid = _supabase.auth.currentUser?.id;
+      if (uid == null) return false;
+      final row = await _supabase
+          .from('booking')
+          .select('id')
+          .eq('user_id', uid)
+          .eq('status', 'disetujui')
+          .limit(1)
+          .maybeSingle();
+      return row != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
   // ==========================================
-  // BAGIAN 3: PENGATURAN / INFO KOS
+  // BAGIAN 3: PENGATURAN & INFO KOS (TABEL `kos`)
   // ==========================================
 
-  /// Mengambil info kos (baris id = 1), bisa null jika belum ada
-  Future<PengaturanKos?> getPengaturanKos() async {
+  Future<PengaturanKos?> getPengaturanKos({String? kosId}) async {
     try {
+      final resolvedKosId = await _resolveKosId(kosId);
+      if (resolvedKosId != null) {
+        final row = await _supabase
+            .from('kos')
+            .select()
+            .eq('id', resolvedKosId)
+            .maybeSingle();
+        if (row != null) {
+          return PengaturanKos.fromJson(row);
+        }
+      }
+
       final response = await _supabase
           .from('pengaturan_kos')
           .select()
           .eq('id', 1)
           .maybeSingle();
-
       if (response == null) return null;
       return PengaturanKos.fromJson(response);
     } catch (e) {
@@ -318,40 +415,66 @@ class KamarService {
     }
   }
 
-  /// Menyimpan info kos. Selalu menulis ke baris id = 1
-  /// (parameter id diterima agar cocok dengan pemanggilan di halaman, tapi diabaikan).
-  /// Memakai upsert, jadi tetap aman walau barisnya belum ada.
-  Future<void> simpanPengaturanKos({
-    Object? id,
+  Future<PengaturanKos> simpanPengaturanKos({
+    int id = 1,
+    String? kosId,
     String? namaKos,
     String? namaOwner,
     String? noWa,
     String? alamat,
     String? patokan,
+    String? linkMaps,
     String? bank,
     String? noRekening,
     String? atasNama,
   }) async {
     try {
-      // Teks kosong disimpan sebagai null
       String? bersih(String? v) {
         final t = v?.trim();
         return (t == null || t.isEmpty) ? null : t;
       }
 
-      await _supabase.from('pengaturan_kos').upsert({
-        'id': 1,
-        'nama_kos': bersih(namaKos),
-        'nama_owner': bersih(namaOwner),
-        'no_wa': bersih(noWa),
-        'alamat': bersih(alamat),
-        'patokan': bersih(patokan),
-        'bank': bersih(bank),
-        'no_rekening': bersih(noRekening),
-        'atas_nama': bersih(atasNama),
-      });
+      final resolvedKosId = await _resolveKosId(kosId);
+      if (resolvedKosId != null) {
+        final response = await _supabase
+            .from('kos')
+            .update({
+              if (bersih(namaKos) != null) 'nama': bersih(namaKos),
+              'nama_owner': bersih(namaOwner),
+              'no_wa': bersih(noWa),
+              'alamat': bersih(alamat),
+              'patokan': bersih(patokan),
+              'link_maps': bersih(linkMaps),
+              'bank': bersih(bank),
+              'no_rekening': bersih(noRekening),
+              'atas_nama': bersih(atasNama),
+            })
+            .eq('id', resolvedKosId)
+            .select()
+            .single();
+
+        return PengaturanKos.fromJson(response);
+      }
+
+      final response = await _supabase
+          .from('pengaturan_kos')
+          .upsert({
+            'id': id,
+            'nama_kos': bersih(namaKos),
+            'nama_owner': bersih(namaOwner),
+            'no_wa': bersih(noWa),
+            'alamat': bersih(alamat),
+            'patokan': bersih(patokan),
+            'bank': bersih(bank),
+            'no_rekening': bersih(noRekening),
+            'atas_nama': bersih(atasNama),
+          })
+          .select()
+          .single();
+
+      return PengaturanKos.fromJson(response);
     } catch (e) {
-      throw Exception('Gagal menyimpan info kos: $e');
+      throw Exception('Gagal menyimpan pengaturan kos: $e');
     }
   }
 }

@@ -1,9 +1,9 @@
 // lib/features/kamar/screens/form_sewa_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 import '../models/kamar_model.dart';
 import '../services/kamar_service.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' show Supabase;
 
 class FormSewaScreen extends StatefulWidget {
   final KamarModel kamar;
@@ -21,14 +21,39 @@ class _FormSewaScreenState extends State<FormSewaScreen> {
   final _formKey = GlobalKey<FormState>();
   final KamarService _kamarService = KamarService();
 
-  // Controller input form
   final TextEditingController _namaController = TextEditingController();
   final TextEditingController _noHpController = TextEditingController();
 
-  // Tanggal mulai masuk kos (default besok hari)
   DateTime? _tanggalMasuk = DateTime.now().add(const Duration(days: 1));
-
   bool _isSubmitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _prefillDariProfil();
+  }
+
+  Future<void> _prefillDariProfil() async {
+    try {
+      final db = Supabase.instance.client;
+      final uid = db.auth.currentUser?.id;
+      if (uid == null) return;
+      final prof = await db
+          .from('profiles')
+          .select('nama, no_hp')
+          .eq('id', uid)
+          .maybeSingle();
+      if (!mounted || prof == null) return;
+      if (_namaController.text.isEmpty && prof['nama'] != null) {
+        _namaController.text = prof['nama'].toString();
+      }
+      if (_noHpController.text.isEmpty && prof['no_hp'] != null) {
+        _noHpController.text = prof['no_hp'].toString();
+      }
+    } catch (_) {
+      // Abaikan jika gagal prefill
+    }
+  }
 
   @override
   void dispose() {
@@ -37,7 +62,6 @@ class _FormSewaScreenState extends State<FormSewaScreen> {
     super.dispose();
   }
 
-  // Menampilkan dialog pemilihan tanggal masuk kos
   Future<void> _pilihTanggalMasuk() async {
     final now = DateTime.now();
     final DateTime? picked = await showDatePicker(
@@ -66,7 +90,6 @@ class _FormSewaScreenState extends State<FormSewaScreen> {
     }
   }
 
-  // Format tanggal untuk tampilan UI (DD/MM/YYYY)
   String _formatTanggal(DateTime date) {
     final d = date.day.toString().padLeft(2, '0');
     final m = date.month.toString().padLeft(2, '0');
@@ -74,7 +97,6 @@ class _FormSewaScreenState extends State<FormSewaScreen> {
     return '$d/$m/$y';
   }
 
-  // Submit permohonan booking ke Supabase
   Future<void> _submitForm() async {
     if (!_formKey.currentState!.validate()) {
       return;
@@ -92,7 +114,7 @@ class _FormSewaScreenState extends State<FormSewaScreen> {
     try {
       await _kamarService.ajukanSewa(
         kamarId: widget.kamar.id,
-        userId: Supabase.instance.client.auth.currentUser?.id, // user_id diisi null dulu karena autentikasi belum ada
+        userId: Supabase.instance.client.auth.currentUser?.id,
         nama: _namaController.text.trim(),
         noHp: _noHpController.text.trim(),
         tanggalMasuk: _tanggalMasuk!,
@@ -102,20 +124,19 @@ class _FormSewaScreenState extends State<FormSewaScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Pengajuan sewa Kamar ${widget.kamar.nomor} berhasil dikirim! Menunggu persetujuan owner.',
+              'Pengajuan sewa Kamar ${widget.kamar.nomor} berhasil dikirim! Menunggu persetujuan pemilik kos.',
             ),
             backgroundColor: Colors.green.shade700,
             duration: const Duration(seconds: 3),
           ),
         );
-        // Kembali ke halaman detail kamar dengan status sukses
         Navigator.pop(context, true);
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Gagal mengirim pengajuan sewa: $e'),
+            content: Text('Gagal mengirim pengajuan: $e'),
             backgroundColor: Colors.red.shade700,
           ),
         );
@@ -132,9 +153,9 @@ class _FormSewaScreenState extends State<FormSewaScreen> {
     return Scaffold(
       backgroundColor: Colors.grey.shade50,
       appBar: AppBar(
-        title: const Text(
-          'Ajukan Sewa Kamar',
-          style: TextStyle(fontWeight: FontWeight.bold),
+        title: Text(
+          'Ajukan Sewa Kamar ${widget.kamar.nomor}',
+          style: const TextStyle(fontWeight: FontWeight.bold),
         ),
       ),
       body: SingleChildScrollView(
@@ -144,12 +165,8 @@ class _FormSewaScreenState extends State<FormSewaScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Ringkasan Kamar yang Disewa
               _buildRoomSummaryCard(),
-
-              const SizedBox(height: 16),
-
-              // Form Biodata Calon Penghuni
+              const SizedBox(height: 20),
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
@@ -174,8 +191,6 @@ class _FormSewaScreenState extends State<FormSewaScreen> {
                       style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                     ),
                     const SizedBox(height: 16),
-
-                    // Input Nama Lengkap
                     TextFormField(
                       controller: _namaController,
                       textCapitalization: TextCapitalization.words,
@@ -192,10 +207,7 @@ class _FormSewaScreenState extends State<FormSewaScreen> {
                         return null;
                       },
                     ),
-
                     const SizedBox(height: 16),
-
-                    // Input Nomor HP / WhatsApp
                     TextFormField(
                       controller: _noHpController,
                       keyboardType: TextInputType.phone,
@@ -215,10 +227,7 @@ class _FormSewaScreenState extends State<FormSewaScreen> {
                         return null;
                       },
                     ),
-
                     const SizedBox(height: 16),
-
-                    // Pilihan Tanggal Masuk Kos
                     InkWell(
                       onTap: _pilihTanggalMasuk,
                       borderRadius: BorderRadius.circular(8),
@@ -243,10 +252,7 @@ class _FormSewaScreenState extends State<FormSewaScreen> {
                   ],
                 ),
               ),
-
               const SizedBox(height: 16),
-
-              // Catatan Informasi Alur Booking
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
@@ -272,10 +278,7 @@ class _FormSewaScreenState extends State<FormSewaScreen> {
                   ],
                 ),
               ),
-
               const SizedBox(height: 24),
-
-              // Tombol Submit Permohonan Sewa
               SizedBox(
                 width: double.infinity,
                 height: 50,
@@ -311,7 +314,6 @@ class _FormSewaScreenState extends State<FormSewaScreen> {
     );
   }
 
-  // Kartu ringkasan kamar yang dipilih
   Widget _buildRoomSummaryCard() {
     return Container(
       padding: const EdgeInsets.all(14),
@@ -322,7 +324,6 @@ class _FormSewaScreenState extends State<FormSewaScreen> {
       ),
       child: Row(
         children: [
-          // Foto Thumbnail
           ClipRRect(
             borderRadius: BorderRadius.circular(8),
             child: SizedBox(
@@ -342,7 +343,6 @@ class _FormSewaScreenState extends State<FormSewaScreen> {
             ),
           ),
           const SizedBox(width: 14),
-          // Info Kamar
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

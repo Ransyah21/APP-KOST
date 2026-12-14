@@ -1,4 +1,5 @@
   import 'package:flutter/material.dart';
+import '../../ui/tema.dart';
   import 'package:flutter/services.dart';
 
   import '../core/validators.dart';
@@ -99,7 +100,7 @@
     Widget build(BuildContext context) {
       final tema = Theme.of(context);
       return Scaffold(
-        appBar: AppBar(title: const Text('Daftar penghuni')),
+        appBar: const HeaderLengkung('Buat akun baru'),
         body: SafeArea(
           child: Center(
             child: SingleChildScrollView(

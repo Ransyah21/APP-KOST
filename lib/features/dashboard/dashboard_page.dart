@@ -1,6 +1,5 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
-
 import 'dashboard_repository.dart';
 import 'expense_form_page.dart';
 import 'expense_list_page.dart';
@@ -8,7 +7,9 @@ import 'format.dart';
 import 'models.dart';
 
 class DashboardPage extends StatefulWidget {
-  const DashboardPage({super.key});
+  const DashboardPage({super.key, this.kostId});
+
+  final String? kostId;
 
   @override
   State<DashboardPage> createState() => _DashboardPageState();
@@ -21,7 +22,7 @@ class _DashboardPageState extends State<DashboardPage> {
   late Future<List<RingkasanBulan>> _future = _muat();
 
   Future<List<RingkasanBulan>> _muat() async {
-    _kostId ??= await _repo.kostIdSaatIni();
+    _kostId ??= widget.kostId ?? await _repo.kostIdSaatIni();
     return _repo.ringkasanBulanan(_kostId!, _tahun);
   }
 
@@ -46,13 +47,13 @@ class _DashboardPageState extends State<DashboardPage> {
       MaterialPageRoute(
           builder: (_) => ExpenseListPage(kostId: _kostId!, tahun: _tahun)),
     );
-    _reload(); // pengeluaran mungkin dihapus di halaman daftar
+    _reload();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Dashboard')),
+      appBar: AppBar(title: const Text('Keuangan')),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _kostId == null ? null : _bukaForm,
         icon: const Icon(Icons.add),
@@ -81,7 +82,6 @@ class _DashboardPageState extends State<DashboardPage> {
           final masuk = data.fold<double>(0, (s, e) => s + e.pemasukan);
           final keluar = data.fold<double>(0, (s, e) => s + e.pengeluaran);
           final selisih = masuk - keluar;
-
           return RefreshIndicator(
             onRefresh: () async => _reload(),
             child: ListView(
@@ -135,7 +135,6 @@ class _PilihTahun extends StatelessWidget {
       {required this.tahun, required this.onPrev, required this.onNext});
   final int tahun;
   final VoidCallback onPrev, onNext;
-
   @override
   Widget build(BuildContext context) => Row(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -157,12 +156,11 @@ class _KartuAngka extends StatelessWidget {
   final double nilai;
   final IconData ikon;
   final Color warna;
-
   @override
   Widget build(BuildContext context) => Card(
         child: ListTile(
           leading: CircleAvatar(
-              backgroundColor: warna.withOpacity(0.12),
+              backgroundColor: warna.withValues(alpha: 0.12),
               child: Icon(ikon, color: warna)),
           title: Text(label),
           subtitle: Text(rupiah(nilai),
@@ -177,13 +175,11 @@ class _KartuAngka extends StatelessWidget {
 class _GrafikBulanan extends StatelessWidget {
   const _GrafikBulanan({required this.data});
   final List<RingkasanBulan> data;
-
   @override
   Widget build(BuildContext context) {
     final maxY = data
         .expand((e) => [e.pemasukan, e.pengeluaran])
         .fold<double>(0, (m, v) => v > m ? v : m);
-
     return BarChart(
       BarChartData(
         maxY: maxY == 0 ? 1 : maxY * 1.15,
@@ -224,10 +220,14 @@ class _GrafikBulanan extends StatelessWidget {
           for (final e in data)
             BarChartGroupData(x: e.bulan - 1, barsSpace: 2, barRods: [
               BarChartRodData(
-                  toY: e.pemasukan, color: Colors.green, width: 6,
+                  toY: e.pemasukan,
+                  color: Colors.green,
+                  width: 6,
                   borderRadius: BorderRadius.circular(2)),
               BarChartRodData(
-                  toY: e.pengeluaran, color: Colors.red, width: 6,
+                  toY: e.pengeluaran,
+                  color: Colors.red,
+                  width: 6,
                   borderRadius: BorderRadius.circular(2)),
             ]),
         ],
@@ -244,7 +244,6 @@ class _GrafikBulanan extends StatelessWidget {
 
 class _Legenda extends StatelessWidget {
   const _Legenda();
-
   @override
   Widget build(BuildContext context) => const Row(
         mainAxisAlignment: MainAxisAlignment.center,

@@ -1,33 +1,48 @@
+import '../../ui/beranda_widgets.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../../kamar/screens/pengaturan_kos_screen.dart';
+import '../../kamar/utils/wa_helper.dart';
 import '../core/app_theme.dart';
+import '../models/kos_model.dart';
 import '../models/user_profile.dart';
 import '../navigation/app_menu.dart';
 import '../services/auth_service.dart';
+import '../services/kos_service.dart';
 import '../services/tenancy_service.dart';
 
-/// Menu utama: sapaan, kartu ringkasan, lalu tombol ke fitur.
-/// Daftar tombol diatur di navigation/app_menu.dart.
+/// Menu utama: sapaan, kartu info/kode kos, ringkasan dinamis, lalu tombol ke fitur.
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, required this.profile});
+  const HomeScreen({
+    super.key,
+    required this.profile,
+    this.kos,
+    this.onRefreshGate,
+    this.onProfil,
+  });
 
   final UserProfile profile;
+  final KosModel? kos;
+  final VoidCallback? onRefreshGate;
+  final VoidCallback? onProfil;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeData {
-  const _HomeData(this.hunian, this.ringkasan);
+  const _HomeData(this.hunian, this.ringkasan, this.kos);
   final StatusHunian hunian;
   final List<SummaryItemData> ringkasan;
+  final KosModel? kos;
 }
 
 class _HomeScreenState extends State<HomeScreen> {
   _HomeData? _data;
   Object? _error;
 
-  bool get _isOwner => widget.profile.role == UserProfile.roleOwner;
+  bool get _isOwner => widget.profile.isOwner;
 
   @override
   void initState() {
@@ -40,10 +55,20 @@ class _HomeScreenState extends State<HomeScreen> {
       final hunian = _isOwner
           ? StatusHunian.aktif
           : await TenancyService.instance.statusSaya();
-      final ringkasan = await ringkasanUntuk(widget.profile.role, hunian);
+      final results = await Future.wait([
+        ringkasanUntuk(widget.profile, hunian),
+        if (widget.profile.kosId != null)
+          KosService.instance.ambilKos(widget.profile.kosId!)
+        else
+          Future<KosModel?>.value(widget.kos),
+      ]);
       if (!mounted) return;
       setState(() {
-        _data = _HomeData(hunian, ringkasan);
+        _data = _HomeData(
+          hunian,
+          results[0] as List<SummaryItemData>,
+          (results[1] as KosModel?) ?? widget.kos,
+        );
         _error = null;
       });
     } catch (e) {
@@ -78,6 +103,38 @@ class _HomeScreenState extends State<HomeScreen> {
     if (yakin == true) await AuthService.instance.logout();
   }
 
+  Future<void> _gantiKos() async {
+    final yakin = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Ganti Kode Kos?'),
+        content: const Text(
+          'Kamu akan kembali ke halaman input kode kos untuk memilih kos lain.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Lanjut'),
+          ),
+        ],
+      ),
+    );
+    if (yakin != true) return;
+    try {
+      await KosService.instance.keluarKos();
+      widget.onRefreshGate?.call();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AuthService.pesanError(e))),
+      );
+    }
+  }
+
   Future<void> _bukaMenu(MenuItemData item) async {
     final builder = item.builder;
     final profileBuilder = item.profileBuilder;
@@ -91,23 +148,42 @@ class _HomeScreenState extends State<HomeScreen> {
         ? profileBuilder(context, widget.profile)
         : builder!(context);
     await Navigator.of(context).push(_rute(halaman));
-    if (mounted) _muat(); // segarkan angka setelah kembali
+    if (mounted) _muat();
   }
+
+  Future<void> _bukaPengaturanKos() async {
+    final changed = await Navigator.of(context).push<bool>(
+      _rute<bool>(PengaturanKosScreen(kosId: widget.profile.kosId)),
+    );
+    if (changed == true && mounted) {
+      _muat();
+    }
+  }
+
+  Future<void> _salinKode(String kode) async {
+    await Clipboard.setData(ClipboardData(text: kode));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Kode kos $kode disalin. Bagikan ke calon penghuni.'),
+        backgroundColor: Colors.green.shade700,
+      ),
+    );
+  }
+
+  String _info(String label) => switch (label) {
+        'Kamar & Sewa' =>
+          _isOwner ? 'Tambah kamar dan terima penyewa' : 'Pilih kamar yang mau disewa',
+        'Tagihan' => _isOwner ? 'Cek siapa yang sudah bayar' : 'Lihat dan bayar uang kos',
+        'Keluhan' => _isOwner ? 'Laporan rusak dari penyewa' : 'Lapor kalau ada yang rusak',
+        'Keuangan' => 'Uang masuk dan keluar',
+        _ => '',
+      };
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text(AppInfo.name),
-        actions: [
-          IconButton(
-            tooltip: 'Keluar',
-            icon: const Icon(Icons.logout),
-            onPressed: _keluar,
-          ),
-        ],
-      ),
-      body: SafeArea(child: _isi(context)),
+      body: _isi(context),
     );
   }
 
@@ -119,8 +195,11 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     final tema = Theme.of(context);
+    final kos = data.kos;
     final menu = appMenu
-        .where((m) => m.tampilUntuk(widget.profile, data.hunian))
+        .where((m) =>
+            m.tampilUntuk(widget.profile, data.hunian) &&
+            !_isOwner)
         .toList();
 
     return RefreshIndicator(
@@ -130,56 +209,75 @@ class _HomeScreenState extends State<HomeScreen> {
           final kolom = box.maxWidth >= 900 ? 4 : (box.maxWidth >= 600 ? 3 : 2);
           return ListView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.all(20),
+            padding: EdgeInsets.zero,
             children: [
-              Center(
+              Sampul(
+                nama: widget.profile.nama,
+                kos: '${widget.profile.labelRole}${kos != null ? ' • ${kos.nama}' : ''}',
+                onProfil: widget.onProfil,
+              ),
+              Padding(padding: const EdgeInsets.all(20), child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 960),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        'Halo, ${widget.profile.nama}',
-                        style: tema.textTheme.headlineSmall
-                            ?.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Masuk sebagai ${widget.profile.labelRole}',
-                        style: tema.textTheme.bodyMedium,
-                      ),
-                      const SizedBox(height: 20),
+                      if (kos != null) ...[
+                        const SizedBox(height: 14),
+                        _KartuInfoKos(
+                          kos: kos,
+                          isOwner: _isOwner,
+                          onCopyKode: () => _salinKode(kos.kode),
+                          onEditKos: _bukaPengaturanKos,
+                          onChatOwner: (kos.noWa != null && kos.noWa!.trim().isNotEmpty)
+                              ? () => WaHelper.bukaWhatsApp(
+                                    context,
+                                    nomor: kos.noWa!,
+                                    pesan:
+                                        'Halo ${kos.namaOwner ?? 'Pemilik Kos'}, saya ${widget.profile.nama} dari ${kos.nama}.',
+                                  )
+                              : null,
+                        ),
+                      ],
+                      const SizedBox(height: 16),
                       if (data.ringkasan.isNotEmpty)
                         _Muncul(
                           index: 0,
                           child: _KartuRingkasan(items: data.ringkasan),
                         )
                       else if (data.hunian == StatusHunian.calon && !_isOwner)
-                        const _Muncul(index: 0, child: _BannerCalon()),
+                        _Muncul(
+                          index: 0,
+                          child: _BannerCalon(onGantiKos: _gantiKos),
+                        ),
                       const SizedBox(height: 20),
                       GridView.count(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
                         crossAxisCount: kolom,
                         mainAxisSpacing: 12,
                         crossAxisSpacing: 12,
-                        childAspectRatio: 1.25,
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
+                        childAspectRatio: 0.95,
                         children: [
                           for (var i = 0; i < menu.length; i++)
                             _Muncul(
-                              key: ValueKey(menu[i].label),
                               index: i + 1,
-                              child: _TombolMenu(
+                              child: _Tombol(
                                 item: menu[i],
+                                info: _info(menu[i].label),
                                 onTap: () => _bukaMenu(menu[i]),
                               ),
                             ),
                         ],
                       ),
+                      if (_isOwner) ...[
+                        const SizedBox(height: 16),
+                        KartuKeuangan(kosId: widget.profile.kosId),
+                      ],
                     ],
                   ),
                 ),
-              ),
+              )),
             ],
           );
         },
@@ -188,22 +286,20 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-/// Transisi pindah halaman: fade + geser sedikit.
-Route<void> _rute(Widget halaman) {
-  return PageRouteBuilder<void>(
-    transitionDuration: const Duration(milliseconds: 300),
-    reverseTransitionDuration: const Duration(milliseconds: 220),
-    pageBuilder: (context, animation, secondaryAnimation) => halaman,
-    transitionsBuilder: (context, animation, secondaryAnimation, child) {
-      final kurva =
-          CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+PageRoute<T> _rute<T>(Widget halaman) {
+  return PageRouteBuilder<T>(
+    transitionDuration: const Duration(milliseconds: 220),
+    reverseTransitionDuration: const Duration(milliseconds: 180),
+    pageBuilder: (_, __, ___) => halaman,
+    transitionsBuilder: (_, anim, __, child) {
+      final curve = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
       return FadeTransition(
-        opacity: kurva,
+        opacity: curve,
         child: SlideTransition(
           position: Tween<Offset>(
-            begin: const Offset(0.05, 0),
+            begin: const Offset(0, 0.04),
             end: Offset.zero,
-          ).animate(kurva),
+          ).animate(curve),
           child: child,
         ),
       );
@@ -211,10 +307,119 @@ Route<void> _rute(Widget halaman) {
   );
 }
 
-/// Muncul bergantian: fade + naik sedikit, tertunda sesuai urutan.
-class _Muncul extends StatefulWidget {
-  const _Muncul({super.key, required this.index, required this.child});
+class _KartuInfoKos extends StatelessWidget {
+  const _KartuInfoKos({
+    required this.kos,
+    required this.isOwner,
+    required this.onCopyKode,
+    required this.onEditKos,
+    this.onChatOwner,
+  });
 
+  final KosModel kos;
+  final bool isOwner;
+  final VoidCallback onCopyKode;
+  final VoidCallback onEditKos;
+  final VoidCallback? onChatOwner;
+
+  @override
+  Widget build(BuildContext context) {
+    final tema = Theme.of(context);
+    return Card.outlined(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.home_work_outlined, color: tema.colorScheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    kos.nama,
+                    style: tema.textTheme.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                if (isOwner)
+                  InkWell(
+                    onTap: onCopyKode,
+                    borderRadius: BorderRadius.circular(8),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tema.colorScheme.secondaryContainer,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            kos.kode,
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12,
+                              letterSpacing: 0.8,
+                              color: tema.colorScheme.onSecondaryContainer,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.copy,
+                            size: 14,
+                            color: tema.colorScheme.onSecondaryContainer,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            if (kos.alamat != null && kos.alamat!.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                kos.alamat!,
+                style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+              ),
+            ],
+            if (!isOwner && onChatOwner != null) ...[
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: onChatOwner,
+                icon: const Icon(Icons.chat_outlined, size: 18),
+                label: const Text('Hubungi Pemilik via WhatsApp'),
+              ),
+            ],
+            if (isOwner) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Kirim kode ini ke calon penyewa',
+                      style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: onEditKos,
+                    child: const Text('Ubah Info'),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Muncul extends StatefulWidget {
+  const _Muncul({required this.index, required this.child});
   final int index;
   final Widget child;
 
@@ -222,26 +427,41 @@ class _Muncul extends StatefulWidget {
   State<_Muncul> createState() => _MunculState();
 }
 
-class _MunculState extends State<_Muncul> {
-  bool _tampil = false;
+class _MunculState extends State<_Muncul> with SingleTickerProviderStateMixin {
+  late final AnimationController _c;
+  late final Animation<double> _opacity;
+  late final Animation<Offset> _slide;
 
   @override
   void initState() {
     super.initState();
-    Future.delayed(Duration(milliseconds: 60 * widget.index), () {
-      if (mounted) setState(() => _tampil = true);
+    _c = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+    );
+    final curve = CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
+    _opacity = curve;
+    _slide = Tween<Offset>(
+      begin: const Offset(0, 0.06),
+      end: Offset.zero,
+    ).animate(curve);
+    Future.delayed(Duration(milliseconds: 35 * widget.index), () {
+      if (mounted) _c.forward();
     });
   }
 
   @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return AnimatedSlide(
-      offset: _tampil ? Offset.zero : const Offset(0, 0.12),
-      duration: const Duration(milliseconds: 400),
-      curve: Curves.easeOutCubic,
-      child: AnimatedOpacity(
-        opacity: _tampil ? 1 : 0,
-        duration: const Duration(milliseconds: 400),
+    return FadeTransition(
+      opacity: _opacity,
+      child: SlideTransition(
+        position: _slide,
         child: widget.child,
       ),
     );
@@ -250,7 +470,6 @@ class _MunculState extends State<_Muncul> {
 
 class _KartuRingkasan extends StatelessWidget {
   const _KartuRingkasan({required this.items});
-
   final List<SummaryItemData> items;
 
   @override
@@ -277,14 +496,13 @@ class _KartuRingkasan extends StatelessWidget {
 
 class _KolomRingkasan extends StatelessWidget {
   const _KolomRingkasan({required this.data});
-
   final SummaryItemData data;
 
   @override
   Widget build(BuildContext context) {
     final tema = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
@@ -314,19 +532,45 @@ class _KolomRingkasan extends StatelessWidget {
 }
 
 class _BannerCalon extends StatelessWidget {
-  const _BannerCalon();
+  const _BannerCalon({required this.onGantiKos});
+  final VoidCallback onGantiKos;
 
   @override
   Widget build(BuildContext context) {
     final tema = Theme.of(context);
     return Card.filled(
       color: tema.colorScheme.secondaryContainer,
-      child: const ListTile(
-        leading: Icon(Icons.info_outline),
-        title: Text('Kamu belum jadi penghuni'),
-        subtitle: Text(
-          'Pilih kamar di menu Kamar & Booking, lalu ajukan booking. '
-          'Tagihan dan Keluhan terbuka setelah booking disetujui.',
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Row(
+              children: [
+                Icon(Icons.info_outline),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Kamu belum jadi penghuni aktif',
+                    style: TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Pilih kamar di menu Kamar & Booking, lalu ajukan sewa. '
+              'Tagihan dan Keluhan terbuka setelah booking disetujui pemilik kos.',
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: onGantiKos,
+                child: const Text('Ganti Kode Kos'),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -335,7 +579,6 @@ class _BannerCalon extends StatelessWidget {
 
 class _TombolMenu extends StatefulWidget {
   const _TombolMenu({required this.item, required this.onTap});
-
   final MenuItemData item;
   final VoidCallback onTap;
 
@@ -387,7 +630,6 @@ class _TombolMenuState extends State<_TombolMenu> {
 
 class _Gagal extends StatelessWidget {
   const _Gagal({required this.onCoba});
-
   final VoidCallback onCoba;
 
   @override
@@ -404,6 +646,57 @@ class _Gagal extends StatelessWidget {
             const SizedBox(height: 16),
             FilledButton(onPressed: onCoba, child: const Text('Coba lagi')),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Tombol menu dengan penjelasan singkat, mengecil sedikit saat ditekan.
+class _Tombol extends StatefulWidget {
+  const _Tombol({required this.item, required this.info, required this.onTap});
+  final MenuItemData item;
+  final String info;
+  final VoidCallback onTap;
+
+  @override
+  State<_Tombol> createState() => _TombolState();
+}
+
+class _TombolState extends State<_Tombol> {
+  bool _ditekan = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tema = Theme.of(context);
+    return AnimatedScale(
+      scale: _ditekan ? 0.95 : 1,
+      duration: const Duration(milliseconds: 120),
+      child: Card.outlined(
+        margin: EdgeInsets.zero,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: widget.onTap,
+          onHighlightChanged: (v) => setState(() => _ditekan = v),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                CircleAvatar(
+                  backgroundColor: tema.colorScheme.primaryContainer,
+                  child: Icon(widget.item.icon),
+                ),
+                const Spacer(),
+                Text(widget.item.label,
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
+                Text(widget.info,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
+              ],
+            ),
+          ),
         ),
       ),
     );

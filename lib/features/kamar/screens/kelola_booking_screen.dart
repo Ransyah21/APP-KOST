@@ -2,11 +2,14 @@
 
 import 'package:flutter/material.dart';
 import '../models/booking_model.dart';
+import '../models/kamar_model.dart';
 import '../services/kamar_service.dart';
 import '../utils/wa_helper.dart';
 
 class KelolaBookingScreen extends StatefulWidget {
-  const KelolaBookingScreen({super.key});
+  const KelolaBookingScreen({super.key, this.kosId});
+
+  final String? kosId;
 
   @override
   State<KelolaBookingScreen> createState() => _KelolaBookingScreenState();
@@ -15,13 +18,8 @@ class KelolaBookingScreen extends StatefulWidget {
 class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
   final KamarService _kamarService = KamarService();
 
-  // Filter aktif: 'Semua', 'Pending', 'Disetujui', 'Ditolak'
   String _selectedFilter = 'Semua';
-
-  // Future daftar booking
   late Future<List<BookingModel>> _futureBooking;
-
-  // Status proses aksi (agar mencegah double click)
   String? _processingBookingId;
 
   @override
@@ -34,11 +32,11 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
     setState(() {
       _futureBooking = _kamarService.getDaftarBooking(
         statusFilter: _selectedFilter == 'Semua' ? null : _selectedFilter,
+        kosId: widget.kosId,
       );
     });
   }
 
-  // Dialog konfirmasi untuk menyetujui booking
   Future<void> _konfirmasiSetujui(BookingModel booking) async {
     final bool? confirmed = await showDialog<bool>(
       context: context,
@@ -49,7 +47,8 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
             style: TextStyle(fontWeight: FontWeight.bold),
           ),
           content: Text(
-            'Apakah Anda yakin ingin menyetujui sewa Kamar ${booking.nomorKamar ?? ''} oleh ${booking.nama}?\n\nStatus kamar akan otomatis berubah menjadi "Terisi".',
+            'Apakah Anda yakin ingin menyetujui sewa Kamar ${booking.nomorKamar ?? ''} oleh ${booking.nama}?\n\n'
+            'Status kamar akan berubah menjadi "Terisi" dan pengajuan lain untuk kamar ini akan otomatis ditolak.',
             style: const TextStyle(fontSize: 14, color: Colors.black87),
           ),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -76,6 +75,7 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
       try {
         await _kamarService.setujuiBooking(
           bookingId: booking.id,
+          kamarId: booking.kamarId,
         );
 
         if (mounted) {
@@ -93,7 +93,7 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('Gagal menyetujui booking: $e'),
+              content: Text('$e'.replaceFirst('Exception: ', '')),
               backgroundColor: Colors.red.shade700,
             ),
           );
@@ -106,40 +106,6 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
     }
   }
 
-  Future<void> _konfirmasiCheckout(BookingModel booking) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Penghuni keluar?'),
-        content: Text('${booking.nama} selesai sewa dan kamar jadi kosong.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Ya'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    setState(() => _processingBookingId = booking.id);
-    try {
-      await _kamarService.checkoutBooking(bookingId: booking.id);
-      if (mounted) _refreshData();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Gagal: $e')));
-      }
-    } finally {
-      if (mounted) setState(() => _processingBookingId = null);
-    }
-  }
-
-  // Dialog konfirmasi untuk menolak booking
   Future<void> _konfirmasiTolak(BookingModel booking) async {
     final bool? confirmed = await showDialog<bool>(
       context: context,
@@ -203,6 +169,210 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
     }
   }
 
+  Future<void> _konfirmasiCheckout(BookingModel booking) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) {
+        return AlertDialog(
+          title: const Text(
+            'Proses Penghuni Keluar?',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          content: Text(
+            'Tandai masa sewa ${booking.nama} di Kamar ${booking.nomorKamar ?? ''} sebagai selesai?\n\n'
+            'Status kamar akan kembali menjadi "Kosong" agar bisa disewa penghuni baru.',
+            style: const TextStyle(fontSize: 14, color: Colors.black87),
+          ),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx, false),
+              child: const Text('Batal'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.blue.shade700,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () => Navigator.pop(dialogCtx, true),
+              child: const Text('Ya, Check-out'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed == true && mounted) {
+      setState(() => _processingBookingId = booking.id);
+      try {
+        await _kamarService.checkoutBooking(bookingId: booking.id);
+
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                '${booking.nama} selesai menyewa. Kamar ${booking.nomorKamar ?? ''} kini kosong.',
+              ),
+              backgroundColor: Colors.blue.shade700,
+            ),
+          );
+          _refreshData();
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('$e'.replaceFirst('Exception: ', '')),
+              backgroundColor: Colors.red.shade700,
+            ),
+          );
+        }
+      } finally {
+        if (mounted) {
+          setState(() => _processingBookingId = null);
+        }
+      }
+    }
+  }
+
+  Future<void> _konfirmasiPindahKamar(BookingModel booking) async {
+    List<KamarModel> kamarKosong = [];
+    try {
+      final semua = await _kamarService.getDaftarKamar(kosId: widget.kosId);
+      kamarKosong = semua
+          .where((k) => k.id != booking.kamarId && k.isKosong)
+          .toList();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal memuat kamar kosong: $e')),
+        );
+      }
+      return;
+    }
+
+    if (!mounted) return;
+    if (kamarKosong.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Tidak ada kamar kosong lain yang tersedia untuk pindah.'),
+        ),
+      );
+      return;
+    }
+
+    String? selectedId = kamarKosong.first.id;
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            return AlertDialog(
+              title: const Text(
+                'Pindah Kamar Penghuni',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Pindahkan ${booking.nama} dari Kamar ${booking.nomorKamar ?? ''} ke kamar kosong:',
+                    style: const TextStyle(fontSize: 13, color: Colors.black87),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedId,
+                    decoration: const InputDecoration(
+                      labelText: 'Pilih Kamar Baru',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: kamarKosong
+                        .map(
+                          (k) => DropdownMenuItem<String>(
+                            value: k.id,
+                            child: Text('Kamar ${k.nomor} (${k.hargaFormatted})'),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (val) => setDialogState(() => selectedId = val),
+                  ),
+                ],
+              ),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogCtx, false),
+                  child: const Text('Batal'),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.teal.shade700,
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: selectedId == null
+                      ? null
+                      : () => Navigator.pop(dialogCtx, true),
+                  child: const Text('Ya, Pindahkan'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (confirmed == true && selectedId != null && mounted) {
+      setState(() => _processingBookingId = booking.id);
+      try {
+        await _kamarService.pindahKamar(
+          bookingId: booking.id,
+          kamarBaruId: selectedId!,
+        );
+        if (mounted) {
+          final targetRoom = kamarKosong.firstWhere((k) => k.id == selectedId);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                '${booking.nama} berhasil dipindahkan ke Kamar ${targetRoom.nomor}.',
+              ),
+              backgroundColor: Colors.teal.shade700,
+            ),
+          );
+          _refreshData();
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('$e'.replaceFirst('Exception: ', '')),
+              backgroundColor: Colors.red.shade700,
+            ),
+          );
+        }
+      } finally {
+        if (mounted) {
+          setState(() => _processingBookingId = null);
+        }
+      }
+    }
+  }
+
+  String _getPesanWaForBooking(BookingModel booking) {
+    final String nama = booking.nama;
+    final String nomor = booking.nomorKamar ?? '';
+
+    if (booking.isDisetujui) {
+      return 'Halo $nama, pengajuan sewa Kamar $nomor Anda DISETUJUI.';
+    } else if (booking.isSelesai) {
+      return 'Halo $nama, terima kasih telah tinggal di Kamar $nomor kami.';
+    } else if (booking.isDitolak) {
+      return 'Halo $nama, mohon maaf pengajuan sewa Kamar $nomor belum bisa kami setujui.';
+    } else {
+      return 'Halo $nama, pengajuan sewa Kamar $nomor Anda sedang kami proses.';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -215,10 +385,7 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
       ),
       body: Column(
         children: [
-          // Filter Status Bar
           _buildFilterBar(),
-
-          // List Permohonan Booking
           Expanded(
             child: RefreshIndicator(
               onRefresh: () async {
@@ -318,9 +485,8 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
     );
   }
 
-  // Filter Chip Bar
   Widget _buildFilterBar() {
-    final filters = ['Semua', 'Pending', 'Disetujui', 'Ditolak', 'Selesai'];
+    final filters = ['Semua', 'Pending', 'Disetujui', 'Selesai', 'Ditolak'];
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       color: Colors.white,
@@ -354,14 +520,13 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
     );
   }
 
-  // Card Tampilan Setiap Permohonan Booking
   Widget _buildBookingCard(BookingModel booking) {
     final bool isPending = booking.isPending;
     final bool isDisetujui = booking.isDisetujui;
     final bool isDitolak = booking.isDitolak;
+    final bool isSelesai = booking.isSelesai;
     final bool isBusy = _processingBookingId == booking.id;
 
-    // Warna status badge
     Color badgeBg;
     Color badgeText;
     IconData badgeIcon;
@@ -370,14 +535,14 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
       badgeBg = Colors.green.shade50;
       badgeText = Colors.green.shade700;
       badgeIcon = Icons.check_circle_outline;
+    } else if (isSelesai) {
+      badgeBg = Colors.blue.shade50;
+      badgeText = Colors.blue.shade700;
+      badgeIcon = Icons.logout_rounded;
     } else if (isDitolak) {
       badgeBg = Colors.red.shade50;
       badgeText = Colors.red.shade700;
       badgeIcon = Icons.cancel_outlined;
-    } else if (booking.isSelesai) {
-      badgeBg = Colors.grey.shade100;
-      badgeText = Colors.grey.shade700;
-      badgeIcon = Icons.logout;
     } else {
       badgeBg = Colors.orange.shade50;
       badgeText = Colors.orange.shade800;
@@ -397,7 +562,6 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Baris Atas: Nama Pemesan & Badge Status
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
@@ -416,9 +580,7 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
                   decoration: BoxDecoration(
                     color: badgeBg,
                     borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: badgeText.withValues(alpha: 0.3),
-                    ),
+                    border: Border.all(color: badgeText.withValues(alpha: 0.3)),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
@@ -438,10 +600,7 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
                 ),
               ],
             ),
-
             const SizedBox(height: 10),
-
-            // Detail Kamar, No HP, dan Tanggal Masuk
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
@@ -474,45 +633,34 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
                 ],
               ),
             ),
-
-            // Tombol WhatsApp ke penyewa (semua status)
             const SizedBox(height: 12),
             SizedBox(
+              height: 38,
               width: double.infinity,
               child: OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.green.shade800,
-                  side: BorderSide(color: Colors.green.shade400),
+                  foregroundColor: Colors.green.shade700,
+                  side: BorderSide(color: Colors.green.shade600),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  padding: const EdgeInsets.symmetric(vertical: 10),
                 ),
-                onPressed: () => bukaWhatsApp(
-                  context,
-                  nomor: booking.noHp,
-                  pesan: _pesanWhatsApp(booking),
+                onPressed: () {
+                  WaHelper.bukaWhatsApp(
+                    context,
+                    nomor: booking.noHp,
+                    pesan: _getPesanWaForBooking(booking),
+                  );
+                },
+                icon: const Icon(Icons.chat_outlined, size: 16),
+                label: const Text(
+                  'WhatsApp Penyewa',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                 ),
-                icon: const Icon(Icons.chat_outlined, size: 18),
-                label: const Text('Hubungi via WhatsApp'),
               ),
             ),
-
-            if (isDisetujui) ...[
-              const SizedBox(height: 8),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: isBusy ? null : () => _konfirmasiCheckout(booking),
-                  icon: const Icon(Icons.logout, size: 18),
-                  label: const Text('Penghuni Keluar'),
-                ),
-              ),
-            ],
-
-            // Tombol Aksi (Setujui / Tolak) jika status masih Pending
             if (isPending) ...[
-              const SizedBox(height: 14),
+              const SizedBox(height: 10),
               if (isBusy)
                 const Center(
                   child: Padding(
@@ -523,7 +671,6 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
               else
                 Row(
                   children: [
-                    // Tombol Tolak
                     Expanded(
                       child: OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
@@ -540,7 +687,6 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
                       ),
                     ),
                     const SizedBox(width: 10),
-                    // Tombol Setujui
                     Expanded(
                       child: ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
@@ -559,30 +705,58 @@ class _KelolaBookingScreenState extends State<KelolaBookingScreen> {
                   ],
                 ),
             ],
+            if (isDisetujui) ...[
+              const SizedBox(height: 10),
+              if (isBusy)
+                const Center(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              else
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.teal.shade700,
+                          side: BorderSide(color: Colors.teal.shade300),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                        ),
+                        onPressed: () => _konfirmasiPindahKamar(booking),
+                        icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                        label: const Text('Pindah Kamar'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.blue.shade700,
+                          side: BorderSide(color: Colors.blue.shade300),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                        ),
+                        onPressed: () => _konfirmasiCheckout(booking),
+                        icon: const Icon(Icons.logout_rounded, size: 18),
+                        label: const Text('Check-out'),
+                      ),
+                    ),
+                  ],
+                ),
+            ],
           ],
         ),
       ),
     );
   }
 
-  // Pesan WhatsApp otomatis sesuai status booking
-  String _pesanWhatsApp(BookingModel booking) {
-    final kamar = booking.nomorKamar ?? '';
-    if (booking.isDisetujui) {
-      return 'Halo ${booking.nama}, pengajuan sewa Kamar $kamar Anda DISETUJUI. '
-          'Rencana masuk: ${booking.tanggalMasukFormatted}.';
-    }
-    if (booking.isSelesai) {
-      return 'Halo ${booking.nama}, terima kasih sudah menyewa Kamar $kamar.';
-    }
-    if (booking.isDitolak) {
-      return 'Halo ${booking.nama}, mohon maaf pengajuan sewa Kamar $kamar '
-          'belum bisa kami setujui.';
-    }
-    return 'Halo ${booking.nama}, pengajuan sewa Kamar $kamar Anda sedang kami proses.';
-  }
-
-  // Row helper untuk informasi detail
   Widget _buildDetailRow({
     required IconData icon,
     required String label,

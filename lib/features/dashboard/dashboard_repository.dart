@@ -9,18 +9,37 @@ class DashboardRepository {
 
   final SupabaseClient _db;
 
-  /// Saat ini app hanya punya satu kost: baris di tabel `pengaturan_kos`.
-  /// Kalau tabelnya kosong, dipakai id 1 (sama dengan default di `expenses`).
+  /// Mengambil ID kos aktif milik user yang sedang login.
   Future<String> kostIdSaatIni() async {
-    final row =
-        await _db.from('pengaturan_kos').select('id').limit(1).maybeSingle();
-    return (row?['id'] ?? 1).toString();
+    final uid = _db.auth.currentUser?.id;
+    if (uid != null) {
+      final prof = await _db
+          .from('profiles')
+          .select('kos_id')
+          .eq('id', uid)
+          .maybeSingle();
+      final kosId = prof?['kos_id']?.toString();
+      if (kosId != null && kosId.isNotEmpty) return kosId;
+
+      final kosRow = await _db
+          .from('kos')
+          .select('id')
+          .eq('owner_id', uid)
+          .limit(1)
+          .maybeSingle();
+      if (kosRow != null && kosRow['id'] != null) {
+        return kosRow['id'].toString();
+      }
+    }
+    throw Exception('Data kos tidak ditemukan untuk akun ini.');
   }
 
   /// 12 baris (Jan-Des): pemasukan vs pengeluaran, dihitung di database.
   Future<List<RingkasanBulan>> ringkasanBulanan(String kostId, int tahun) async {
-    final data =
-        await _db.rpc('ringkasan_bulanan', params: {'p_tahun': tahun}) as List;
+    final data = await _db.rpc('ringkasan_bulanan', params: {
+      'p_kos_id': kostId,
+      'p_tahun': tahun,
+    }) as List;
     return data
         .map((e) => RingkasanBulan.fromMap(e as Map<String, dynamic>))
         .toList();
@@ -35,7 +54,7 @@ class DashboardRepository {
     final data = await _db
         .from('expenses')
         .select()
-        .eq('kost_id', int.parse(kostId))
+        .eq('kos_id', kostId)
         .gte('tanggal', d(dari))
         .lte('tanggal', d(sampai))
         .order('tanggal', ascending: false);
@@ -50,7 +69,7 @@ class DashboardRepository {
     String? deskripsi,
   }) async {
     await _db.from('expenses').insert({
-      'kost_id': int.parse(kostId),
+      'kos_id': kostId,
       'kategori': kategori,
       'deskripsi': deskripsi,
       'jumlah': jumlah,

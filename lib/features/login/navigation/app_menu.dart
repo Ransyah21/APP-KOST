@@ -28,24 +28,14 @@ class MenuItemData {
 
   final String label;
   final IconData icon;
-
-  /// Role yang boleh melihat tombol ini.
   final Set<String> roles;
-
-  /// Khusus penghuni: status hunian yang boleh melihat tombol ini.
-  /// (Owner tidak terpengaruh.)
   final Set<StatusHunian> hunian;
-
-  /// Layar tujuan. Biarkan null sampai fiturnya jadi.
   final WidgetBuilder? builder;
-
-  /// Seperti [builder], tapi menerima profil user yang login.
-  final Widget Function(BuildContext context, UserProfile profile)?
-      profileBuilder;
+  final Widget Function(BuildContext context, UserProfile profile)? profileBuilder;
 
   bool tampilUntuk(UserProfile profile, StatusHunian status) {
     if (!roles.contains(profile.role)) return false;
-    if (profile.role == UserProfile.roleOwner) return true;
+    if (profile.isOwner) return true;
     return hunian.contains(status);
   }
 }
@@ -55,17 +45,17 @@ const Set<String> _semuaRole = {
   UserProfile.rolePenghuni,
 };
 
-/// ============================================================
-/// DAFTAR MENU UTAMA
-/// - Menambah tombol baru: tambah satu MenuItemData di bawah.
-/// - `hunian`: batasi tombol untuk calon / aktif / mantan penghuni.
-/// ============================================================
+/// Daftar menu utama (semua fitur terhubung dengan role & kos_id pengguna).
 final List<MenuItemData> appMenu = [
   MenuItemData(
-    label: 'Kamar & Booking',
+    label: 'Kamar & Sewa',
     icon: Icons.meeting_room_outlined,
     roles: _semuaRole,
-    builder: (_) => const DaftarKamarScreen(),
+    hunian: {StatusHunian.calon, StatusHunian.mantan},
+    profileBuilder: (_, profile) => DaftarKamarScreen(
+      initialIsOwner: profile.isOwner,
+      kosId: profile.kosId,
+    ),
   ),
   MenuItemData(
     label: 'Tagihan',
@@ -73,9 +63,8 @@ final List<MenuItemData> appMenu = [
     roles: _semuaRole,
     hunian: {StatusHunian.aktif, StatusHunian.mantan},
     profileBuilder: (_, profile) => TagihanListPage(
-      // Penghuni hanya melihat tagihannya sendiri: dijaga RLS di database.
       repo: SupabaseTagihanRepository(Supabase.instance.client),
-      isOwner: profile.role == UserProfile.roleOwner,
+      isOwner: profile.isOwner,
     ),
   ),
   MenuItemData(
@@ -86,10 +75,10 @@ final List<MenuItemData> appMenu = [
     profileBuilder: (_, profile) => KeluhanEntryPage(role: profile.role),
   ),
   MenuItemData(
-    label: 'Dashboard & Laporan',
+    label: 'Keuangan',
     icon: Icons.bar_chart_outlined,
     roles: {UserProfile.roleOwner},
-    builder: (_) => const DashboardPage(),
+    profileBuilder: (_, profile) => DashboardPage(kostId: profile.kosId),
   ),
 ];
 
@@ -109,21 +98,47 @@ Future<String> _angka(Future<dynamic> query) async {
   }
 }
 
-/// Isi kartu ringkasan dari Supabase. Kalau satu query gagal, tampil '-'.
+/// Isi kartu ringkasan dinamis dari Supabase sesuai role & kos_id user.
 Future<List<SummaryItemData>> ringkasanUntuk(
-    String role, StatusHunian hunian) async {
+  UserProfile profile,
+  StatusHunian hunian,
+) async {
   final db = Supabase.instance.client;
+  final kosId = profile.kosId;
 
-  if (role == UserProfile.roleOwner) {
+  if (profile.isOwner) {
+    final kamarTerisiQ = kosId != null
+        ? db.from('kamar').select('id').eq('kos_id', kosId).eq('status', 'terisi')
+        : db.from('kamar').select('id').eq('status', 'terisi');
+
+    final bookingPendingQ = kosId != null
+        ? db.from('booking').select('id').eq('kos_id', kosId).eq('status', 'pending')
+        : db.from('booking').select('id').eq('status', 'pending');
+
+    final tagihanBelumQ = kosId != null
+        ? db
+            .from('bills')
+            .select('id, booking!inner(kos_id)')
+            .eq('booking.kos_id', kosId)
+            .neq('status', 'lunas')
+        : db.from('bills').select('id').neq('status', 'lunas');
+
+    final keluhanBaruQ = kosId != null
+        ? db.from('complaints').select('id').eq('kos_id', kosId).eq('status', 'pending')
+        : db.from('complaints').select('id').eq('status', 'pending');
+
     final hasil = await Future.wait([
-      _angka(db.from('booking').select('id').eq('status', 'disetujui')),
-      _angka(db.from('bills').select('id').neq('status', 'lunas')),
-      _angka(db.from('complaints').select('id').eq('status', 'pending')),
+      _angka(kamarTerisiQ),
+      _angka(bookingPendingQ),
+      _angka(tagihanBelumQ),
+      _angka(keluhanBaruQ),
     ]);
+
     return [
       SummaryItemData('Kamar terisi', hasil[0]),
-      SummaryItemData('Tagihan belum lunas', hasil[1]),
-      SummaryItemData('Keluhan baru', hasil[2]),
+      SummaryItemData('Booking baru', hasil[1]),
+      SummaryItemData('Tagihan aktif', hasil[2]),
+      SummaryItemData('Keluhan baru', hasil[3]),
     ];
   }
 
@@ -145,6 +160,7 @@ Future<List<SummaryItemData>> ringkasanUntuk(
       .select('id')
       .eq('penghuni_id', uid)
       .neq('status', 'selesai'));
+
   var kamar = '-';
   try {
     kamar = await TenancyService.instance.nomorKamarAktif() ?? '-';

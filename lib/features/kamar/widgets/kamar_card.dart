@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import '../models/kamar_model.dart';
+import '../utils/fasilitas_helper.dart';
 
 class KamarCard extends StatelessWidget {
   final KamarModel kamar;
@@ -169,7 +170,7 @@ class KamarCard extends StatelessWidget {
                     ],
                   ),
 
-                  // Fasilitas singkat (jika ada)
+                  // Fasilitas singkat ber-icon (jika ada) menggunakan FasilitasHelper
                   if (kamar.fasilitas.isNotEmpty) ...[
                     const SizedBox(height: 10),
                     Wrap(
@@ -182,13 +183,24 @@ class KamarCard extends StatelessWidget {
                             color: Colors.blue.shade50,
                             borderRadius: BorderRadius.circular(6),
                           ),
-                          child: Text(
-                            f,
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: Colors.blue.shade800,
-                              fontWeight: FontWeight.w500,
-                            ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                FasilitasHelper.iconUntukFasilitas(f),
+                                size: 13,
+                                color: Colors.blue.shade800,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                f,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.blue.shade800,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
                           ),
                         );
                       }).toList(),

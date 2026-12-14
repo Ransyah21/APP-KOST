@@ -1,6 +1,7 @@
-/// Isi dua nilai ini dari Supabase Dashboard -> Project Settings -> API.
-/// Pakai anon (publishable) key. JANGAN pernah memakai service_role key di aplikasi.
+/// Konfigurasi koneksi Supabase (URL dan Publishable/Anon Key).
+/// JANGAN pernah memasukkan service_role key di kode aplikasi klien.
 class SupabaseConfig {
-  static const String url = 'ISI_PROJECT_URL';
-  static const String anonKey = 'ISI_ANON_KEY';
+  static const String url = 'https://nrrlqhcaorisfywitsmt.supabase.co';
+  static const String anonKey =
+      'sb_publishable_GltyFY3bsudxDyONtz_AnA_MY-24f3u';
 }

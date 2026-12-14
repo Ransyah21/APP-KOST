@@ -1,5 +1,5 @@
 /// Profil akun yang sedang login (baris tabel `profiles`).
-/// Anggota lain: pakai [id] sebagai foreign key ke penghuni/owner.
+/// Pakai [id] sebagai foreign key ke penghuni/owner, dan [kosId] untuk isolasi per kos.
 class UserProfile {
   const UserProfile({
     required this.id,
@@ -7,6 +7,7 @@ class UserProfile {
     required this.nama,
     required this.role,
     this.noHp,
+    this.kosId,
   });
 
   static const String roleOwner = 'owner';
@@ -17,18 +18,20 @@ class UserProfile {
   final String nama;
   final String? noHp;
   final String role;
+  final String? kosId;
 
-  bool get isOwner => role == roleOwner;
-  bool get isPenghuni => role == rolePenghuni;
-  String get labelRole => isOwner ? 'Owner' : 'Penghuni';
+  bool get isOwner => role.toLowerCase() == roleOwner;
+  bool get isPenghuni => !isOwner;
+  String get labelRole => isOwner ? 'Pemilik Kos' : 'Penghuni';
 
   factory UserProfile.fromMap(Map<String, dynamic> m) {
     return UserProfile(
       id: m['id'] as String,
-      username: m['username'] as String,
-      nama: m['nama'] as String,
+      username: (m['username'] as String?) ?? '',
+      nama: (m['nama'] as String?) ?? '',
       noHp: m['no_hp'] as String?,
-      role: m['role'] as String,
+      role: (m['role'] as String?) ?? rolePenghuni,
+      kosId: m['kos_id'] as String?,
     );
   }
 }

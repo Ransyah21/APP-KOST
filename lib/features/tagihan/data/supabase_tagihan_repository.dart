@@ -3,20 +3,24 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/models.dart';
 import 'tagihan_repository.dart';
 
-/// Versi yang disesuaikan dengan database tim:
-/// - tabel booking (nama, no_hp, status) dan kamar (nomor, harga)
-/// - TIDAK butuh login / RPC, semua lewat query biasa
 class SupabaseTagihanRepository implements TagihanRepository {
-  /// [sebagaiPenghuni]: null = owner (lihat semua tagihan).
-  /// Isi dengan nama penghuni (sama persis dengan booking.nama)
-  /// kalau ingin hanya menampilkan tagihan miliknya.
-  /// Nanti kalau login sudah jadi, filter ini bisa diganti pakai user_id.
   SupabaseTagihanRepository(this._db, {this.sebagaiPenghuni});
 
   final SupabaseClient _db;
   final String? sebagaiPenghuni;
 
   static const _bucket = 'bukti-bayar';
+
+  Future<String?> _myKosId() async {
+    final uid = _db.auth.currentUser?.id;
+    if (uid == null) return null;
+    final prof = await _db
+        .from('profiles')
+        .select('kos_id')
+        .eq('id', uid)
+        .maybeSingle();
+    return prof?['kos_id']?.toString();
+  }
 
   @override
   Future<List<Bill>> daftarTagihan() async {
@@ -26,8 +30,9 @@ class SupabaseTagihanRepository implements TagihanRepository {
         .order('periode_tahun', ascending: false)
         .order('periode_bulan', ascending: false);
 
-    var list =
-        (rows as List).map((r) => Bill.fromMap(r as Map<String, dynamic>)).toList();
+    var list = (rows as List)
+        .map((r) => Bill.fromMap(r as Map<String, dynamic>))
+        .toList();
 
     final nama = sebagaiPenghuni?.trim().toLowerCase();
     if (nama != null && nama.isNotEmpty) {
@@ -38,10 +43,15 @@ class SupabaseTagihanRepository implements TagihanRepository {
 
   @override
   Future<List<BookingOption>> daftarBookingAktif() async {
-    final rows = await _db
+    final kosId = await _myKosId();
+    var req = _db
         .from('booking')
         .select('id, nama, kamar(nomor, harga)')
         .eq('status', 'disetujui');
+    if (kosId != null) {
+      req = req.eq('kos_id', kosId);
+    }
+    final rows = await req;
 
     return (rows as List).map((r) {
       final m = r as Map<String, dynamic>;
@@ -73,7 +83,6 @@ class SupabaseTagihanRepository implements TagihanRepository {
         'status': 'belum_bayar',
       });
     } on PostgrestException catch (e) {
-      // 23505 = unique violation (tagihan periode itu sudah ada)
       if (e.code == '23505') {
         throw Exception('Tagihan periode ini untuk penghuni tersebut sudah ada');
       }
@@ -92,22 +101,22 @@ class SupabaseTagihanRepository implements TagihanRepository {
     final mime = ext == 'jpg' ? 'jpeg' : ext;
     final path = '${billId}_${DateTime.now().millisecondsSinceEpoch}.$ext';
 
-    // 1. Upload gambar ke Storage
     await _db.storage.from(_bucket).uploadBinary(
           path,
           bytes,
           fileOptions: FileOptions(contentType: 'image/$mime'),
         );
 
-    // 2. Catat pembayaran (menunggu verifikasi owner)
     await _db.from('payments').insert({
       'bill_id': billId,
       'bukti_url': path,
       'status': 'menunggu',
     });
 
-    // 3. Ubah status tagihan
-    await _db.from('bills').update({'status': 'menunggu_verifikasi'}).eq('id', billId);
+    await _db
+        .from('bills')
+        .update({'status': 'menunggu_verifikasi'})
+        .eq('id', billId);
   }
 
   @override
@@ -123,7 +132,8 @@ class SupabaseTagihanRepository implements TagihanRepository {
   }
 
   @override
-  Future<Uint8List?> unduhBukti(String path) => _db.storage.from(_bucket).download(path);
+  Future<Uint8List?> unduhBukti(String path) =>
+      _db.storage.from(_bucket).download(path);
 
   @override
   Future<void> verifikasi({required String paymentId, required bool terima}) async {
@@ -132,13 +142,14 @@ class SupabaseTagihanRepository implements TagihanRepository {
       throw Exception('Pembayaran tidak ditemukan / sudah diproses');
     }
 
-    // Terima -> payment diterima, tagihan lunas
-    // Tolak  -> payment ditolak, tagihan kembali belum_bayar
-    await _db
-        .from('payments')
-        .update({'status': terima ? 'diterima' : 'ditolak'}).eq('id', paymentId);
+    await _db.from('payments').update({
+      'status': terima ? 'diterima' : 'ditolak',
+      'verified_at': DateTime.now().toUtc().toIso8601String(),
+    }).eq('id', paymentId);
+
     await _db
         .from('bills')
-        .update({'status': terima ? 'lunas' : 'belum_bayar'}).eq('id', p['bill_id']);
+        .update({'status': terima ? 'lunas' : 'belum_bayar'})
+        .eq('id', p['bill_id']);
   }
 }

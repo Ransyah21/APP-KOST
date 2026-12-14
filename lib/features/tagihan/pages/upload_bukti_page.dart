@@ -1,12 +1,16 @@
 import 'dart:typed_data';
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+
+import '../../login/models/kos_model.dart';
+import '../../login/services/kos_service.dart';
 import '../data/tagihan_repository.dart';
 import '../helpers.dart';
 import '../models/models.dart';
 import 'status_badge.dart';
 
-/// Penghuni: lihat detail tagihan + upload bukti bayar (F-08, F-09).
+/// Penghuni: lihat detail tagihan, info rekening pemilik, & upload bukti bayar.
 class UploadBuktiPage extends StatefulWidget {
   const UploadBuktiPage({super.key, required this.repo, required this.bill});
   final TagihanRepository repo;
@@ -20,18 +24,23 @@ class _UploadBuktiPageState extends State<UploadBuktiPage> {
   Uint8List? _bytes;
   String _namaFile = 'bukti.jpg';
   Payment? _last;
+  KosModel? _kos;
   bool _sending = false;
 
   @override
   void initState() {
     super.initState();
-    _muatTerakhir();
+    _muatAwal();
   }
 
-  Future<void> _muatTerakhir() async {
+  Future<void> _muatAwal() async {
     try {
       final p = await widget.repo.pembayaranTerakhir(widget.bill.id);
       if (mounted) setState(() => _last = p);
+    } catch (_) {}
+    try {
+      final k = await KosService.instance.ambilKosSaya();
+      if (mounted) setState(() => _kos = k);
     } catch (_) {}
   }
 
@@ -71,6 +80,7 @@ class _UploadBuktiPageState extends State<UploadBuktiPage> {
     final b = widget.bill;
     final bisaUpload = b.status == BillStatus.belumBayar;
     final ditolak = bisaUpload && _last?.status == 'ditolak';
+    final hasRek = _kos?.noRekening != null && _kos!.noRekening!.trim().isNotEmpty;
 
     return Scaffold(
       appBar: AppBar(title: Text('Tagihan ${namaBulan[b.bulan - 1]} ${b.tahun}')),
@@ -82,16 +92,44 @@ class _UploadBuktiPageState extends State<UploadBuktiPage> {
               padding: const EdgeInsets.all(16),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                  Text('Kamar ${b.nomorKamar}', style: Theme.of(context).textTheme.titleMedium),
+                  Text('Kamar ${b.nomorKamar}',
+                      style: Theme.of(context).textTheme.titleMedium),
                   StatusBadge(b.status, terlambat: b.terlambat),
                 ]),
                 const SizedBox(height: 12),
-                Text(rupiah(b.jumlah), style: Theme.of(context).textTheme.headlineSmall),
+                Text(rupiah(b.jumlah),
+                    style: Theme.of(context).textTheme.headlineSmall),
                 const SizedBox(height: 4),
                 Text('Jatuh tempo ${tanggal(b.jatuhTempo)}'),
               ]),
             ),
           ),
+          if (bisaUpload && hasRek) ...[
+            const SizedBox(height: 12),
+            Card.outlined(
+              child: ListTile(
+                leading: const Icon(Icons.account_balance_outlined),
+                title: Text(
+                  'Transfer ke ${_kos!.bank ?? 'Rekening Pemilik'}',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  '${_kos!.noRekening}\na.n. ${_kos!.atasNama ?? _kos!.namaOwner ?? '-'}',
+                ),
+                trailing: IconButton(
+                  tooltip: 'Salin nomor rekening',
+                  icon: const Icon(Icons.copy, size: 18),
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: _kos!.noRekening!));
+                    if (context.mounted) {
+                      snack(context, 'No. rekening disalin');
+                    }
+                  },
+                ),
+                isThreeLine: true,
+              ),
+            ),
+          ],
           const SizedBox(height: 16),
           if (ditolak)
             Container(
@@ -99,7 +137,8 @@ class _UploadBuktiPageState extends State<UploadBuktiPage> {
               margin: const EdgeInsets.only(bottom: 16),
               decoration: BoxDecoration(
                   color: Colors.red.shade50, borderRadius: BorderRadius.circular(8)),
-              child: const Text('Bukti bayar sebelumnya ditolak owner. Silakan unggah ulang.'),
+              child: const Text(
+                  'Bukti bayar sebelumnya ditolak owner. Silakan unggah ulang.'),
             ),
           if (bisaUpload) ...[
             Text('Bukti transfer', style: Theme.of(context).textTheme.titleSmall),
@@ -120,7 +159,9 @@ class _UploadBuktiPageState extends State<UploadBuktiPage> {
               onPressed: (_bytes == null || _sending) ? null : _kirim,
               child: _sending
                   ? const SizedBox(
-                      height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2))
                   : const Text('Kirim bukti bayar'),
             ),
           ] else

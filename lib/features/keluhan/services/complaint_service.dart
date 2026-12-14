@@ -1,9 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
-
 import '../models/complaint.dart';
 
 /// Semua akses data modul Keluhan (tabel `complaints`).
-/// Hak akses sebenarnya dijaga oleh RLS di Supabase, bukan oleh kode ini.
 class ComplaintService {
   ComplaintService([SupabaseClient? client])
       : _db = client ?? Supabase.instance.client;
@@ -16,9 +14,15 @@ class ComplaintService {
     return user.id;
   }
 
-  /// Kamar aktif penghuni (booking berstatus `disetujui`), untuk mengisi
-  /// room_id otomatis. Mengembalikan null kalau belum ada booking,
-  /// sehingga keluhan tetap bisa dikirim.
+  Future<String?> _myKosId() async {
+    final prof = await _db
+        .from('profiles')
+        .select('kos_id')
+        .eq('id', _uid)
+        .maybeSingle();
+    return prof?['kos_id']?.toString();
+  }
+
   Future<String?> findActiveRoomId() async {
     try {
       final row = await _db
@@ -34,14 +38,15 @@ class ComplaintService {
     }
   }
 
-  /// Penghuni mengirim keluhan baru (status otomatis `pending`).
   Future<void> kirimKeluhan({
     required String judul,
     required String isi,
     String? roomId,
   }) async {
+    final kosId = await _myKosId();
     await _db.from('complaints').insert({
       'penghuni_id': _uid,
+      if (kosId != null) 'kos_id': kosId,
       'room_id': roomId,
       'judul': judul,
       'isi': isi,
@@ -49,34 +54,32 @@ class ComplaintService {
     });
   }
 
-  /// Keluhan milik penghuni yang sedang login.
   Future<List<Complaint>> keluhanSaya() => _ambil(penghuniId: _uid);
 
-  /// Semua keluhan (untuk owner; RLS membatasi penghuni ke miliknya sendiri).
   Future<List<Complaint>> semuaKeluhan() => _ambil();
 
-  /// Owner mengubah status keluhan.
   Future<void> ubahStatus(String id, ComplaintStatus status) async {
     final res = await _db
         .from('complaints')
         .update({'status': status.name})
         .eq('id', id)
         .select('id');
-    // RLS menolak dengan diam-diam (0 baris), jadi dicek manual.
+
     if (res.isEmpty) {
       throw Exception('Status tidak berubah. Pastikan login sebagai owner.');
     }
   }
 
   Future<List<Complaint>> _ambil({String? penghuniId}) async {
+    final kosId = await _myKosId();
+
     Future<List<Map<String, dynamic>>> query(String kolom) {
       var req = _db.from('complaints').select(kolom);
+      if (kosId != null) req = req.eq('kos_id', kosId);
       if (penghuniId != null) req = req.eq('penghuni_id', penghuniId);
       return req.order('created_at', ascending: false);
     }
 
-    // Alias: profiles -> "users", kamar -> "rooms", supaya complaint.dart
-    // tetap bisa membaca hasilnya tanpa diubah.
     List<Map<String, dynamic>> rows;
     try {
       rows = await query('*, users:profiles(nama), rooms:kamar(nomor_kamar:nomor)');

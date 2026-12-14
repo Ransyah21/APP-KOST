@@ -1,10 +1,13 @@
 // lib/features/kamar/screens/pengaturan_kos_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../services/kamar_service.dart';
 
 class PengaturanKosScreen extends StatefulWidget {
-  const PengaturanKosScreen({super.key});
+  const PengaturanKosScreen({super.key, this.kosId});
+
+  final String? kosId;
 
   @override
   State<PengaturanKosScreen> createState() => _PengaturanKosScreenState();
@@ -14,16 +17,17 @@ class _PengaturanKosScreenState extends State<PengaturanKosScreen> {
   final KamarService _kamarService = KamarService();
   final _formKey = GlobalKey<FormState>();
 
-  // Text Editing Controller untuk setiap kolom tabel 'pengaturan_kos'
   final TextEditingController _namaKosController = TextEditingController();
   final TextEditingController _namaOwnerController = TextEditingController();
   final TextEditingController _noWaController = TextEditingController();
   final TextEditingController _alamatController = TextEditingController();
   final TextEditingController _patokanController = TextEditingController();
+  final TextEditingController _linkMapsController = TextEditingController();
   final TextEditingController _bankController = TextEditingController();
   final TextEditingController _noRekeningController = TextEditingController();
   final TextEditingController _atasNamaController = TextEditingController();
 
+  String? _kodeKos;
   bool _isLoading = true;
   bool _isSaving = false;
 
@@ -40,23 +44,25 @@ class _PengaturanKosScreenState extends State<PengaturanKosScreen> {
     _noWaController.dispose();
     _alamatController.dispose();
     _patokanController.dispose();
+    _linkMapsController.dispose();
     _bankController.dispose();
     _noRekeningController.dispose();
     _atasNamaController.dispose();
     super.dispose();
   }
 
-  /// Memuat data pengaturan kos dari Supabase (baris id = 1)
   Future<void> _loadPengaturan() async {
     setState(() => _isLoading = true);
     try {
-      final pengaturan = await _kamarService.getPengaturanKos();
+      final pengaturan = await _kamarService.getPengaturanKos(kosId: widget.kosId);
       if (pengaturan != null && mounted) {
+        _kodeKos = pengaturan.kode;
         _namaKosController.text = pengaturan.namaKos ?? '';
         _namaOwnerController.text = pengaturan.namaOwner ?? '';
         _noWaController.text = pengaturan.noWa ?? '';
         _alamatController.text = pengaturan.alamat ?? '';
         _patokanController.text = pengaturan.patokan ?? '';
+        _linkMapsController.text = pengaturan.linkMaps ?? '';
         _bankController.text = pengaturan.bank ?? '';
         _noRekeningController.text = pengaturan.noRekening ?? '';
         _atasNamaController.text = pengaturan.atasNama ?? '';
@@ -77,7 +83,6 @@ class _PengaturanKosScreenState extends State<PengaturanKosScreen> {
     }
   }
 
-  /// Menyimpan perubahan pengaturan kos ke tabel 'pengaturan_kos'
   Future<void> _simpan() async {
     if (!_formKey.currentState!.validate()) {
       return;
@@ -87,11 +92,13 @@ class _PengaturanKosScreenState extends State<PengaturanKosScreen> {
     try {
       await _kamarService.simpanPengaturanKos(
         id: 1,
+        kosId: widget.kosId,
         namaKos: _namaKosController.text,
         namaOwner: _namaOwnerController.text,
         noWa: _noWaController.text,
         alamat: _alamatController.text,
         patokan: _patokanController.text,
+        linkMaps: _linkMapsController.text,
         bank: _bankController.text,
         noRekening: _noRekeningController.text,
         atasNama: _atasNamaController.text,
@@ -122,6 +129,17 @@ class _PengaturanKosScreenState extends State<PengaturanKosScreen> {
     }
   }
 
+  Future<void> _salinKode(String kode) async {
+    await Clipboard.setData(ClipboardData(text: kode));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Kode kos $kode berhasil disalin.'),
+        backgroundColor: Colors.green.shade700,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -141,7 +159,52 @@ class _PengaturanKosScreenState extends State<PengaturanKosScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Banner petunjuk
+                    if (_kodeKos != null && _kodeKos!.isNotEmpty) ...[
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Colors.teal.shade50,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.teal.shade200),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.qr_code_2_outlined,
+                                color: Colors.teal.shade800),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Kode Unik Kos',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Colors.teal.shade800,
+                                    ),
+                                  ),
+                                  Text(
+                                    _kodeKos!,
+                                    style: TextStyle(
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.bold,
+                                      letterSpacing: 1.2,
+                                      color: Colors.teal.shade900,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed: () => _salinKode(_kodeKos!),
+                              icon: const Icon(Icons.copy, size: 16),
+                              label: const Text('Salin'),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     Container(
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
@@ -167,10 +230,7 @@ class _PengaturanKosScreenState extends State<PengaturanKosScreen> {
                         ],
                       ),
                     ),
-
                     const SizedBox(height: 20),
-
-                    // KELOMPOK 1: IDENTITAS & KONTAK
                     _buildSectionHeader(
                       icon: Icons.storefront_outlined,
                       title: 'Identitas & Kontak Pemilik',
@@ -192,7 +252,6 @@ class _PengaturanKosScreenState extends State<PengaturanKosScreen> {
                           icon: Icons.person_outline,
                         ),
                         const SizedBox(height: 14),
-                        // Field No WhatsApp dengan validasi ketat
                         _buildTextField(
                           controller: _noWaController,
                           label: 'Nomor WhatsApp Pemilik *',
@@ -213,10 +272,7 @@ class _PengaturanKosScreenState extends State<PengaturanKosScreen> {
                         ),
                       ],
                     ),
-
                     const SizedBox(height: 20),
-
-                    // KELOMPOK 2: ALAMAT & PATOKAN
                     _buildSectionHeader(
                       icon: Icons.place_outlined,
                       title: 'Alamat & Lokasi',
@@ -239,12 +295,17 @@ class _PengaturanKosScreenState extends State<PengaturanKosScreen> {
                           icon: Icons.navigation_outlined,
                           maxLines: 2,
                         ),
+                        const SizedBox(height: 14),
+                        _buildTextField(
+                          controller: _linkMapsController,
+                          label: 'Link Google Maps (Opsional)',
+                          hint: 'https://maps.app.goo.gl/...',
+                          icon: Icons.pin_drop_outlined,
+                          keyboardType: TextInputType.url,
+                        ),
                       ],
                     ),
-
                     const SizedBox(height: 20),
-
-                    // KELOMPOK 3: REKENING PEMBAYARAN
                     _buildSectionHeader(
                       icon: Icons.account_balance_outlined,
                       title: 'Rekening Bank Pembayaran',
@@ -275,10 +336,7 @@ class _PengaturanKosScreenState extends State<PengaturanKosScreen> {
                         ),
                       ],
                     ),
-
                     const SizedBox(height: 32),
-
-                    // Tombol Simpan
                     SizedBox(
                       width: double.infinity,
                       height: 50,
@@ -305,7 +363,6 @@ class _PengaturanKosScreenState extends State<PengaturanKosScreen> {
                         ),
                       ),
                     ),
-
                     const SizedBox(height: 40),
                   ],
                 ),

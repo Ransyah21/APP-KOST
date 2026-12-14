@@ -3,17 +3,19 @@
 class BookingModel {
   final String id;
   final String kamarId;
+  final String? kosId;
   final String? userId;
   final String nama;
   final String noHp;
   final DateTime tanggalMasuk;
-  final String status; // 'pending', 'disetujui', atau 'ditolak'
+  final String status; // 'pending', 'disetujui', 'ditolak', 'selesai'
   final DateTime? createdAt;
-  final String? nomorKamar; // Diambil jika query melakukan join ke tabel kamar
+  final String? nomorKamar;
 
   BookingModel({
     required this.id,
     required this.kamarId,
+    this.kosId,
     this.userId,
     required this.nama,
     required this.noHp,
@@ -23,9 +25,7 @@ class BookingModel {
     this.nomorKamar,
   });
 
-  // Konversi dari data JSON Supabase ke BookingModel
   factory BookingModel.fromJson(Map<String, dynamic> json) {
-    // Penanganan relasi join tabel kamar: kamar(nomor)
     String? resolvedNomor;
     if (json['kamar'] != null && json['kamar'] is Map) {
       resolvedNomor = json['kamar']['nomor']?.toString();
@@ -34,6 +34,7 @@ class BookingModel {
     return BookingModel(
       id: json['id']?.toString() ?? '',
       kamarId: json['kamar_id']?.toString() ?? '',
+      kosId: json['kos_id']?.toString(),
       userId: json['user_id']?.toString(),
       nama: json['nama']?.toString() ?? '',
       noHp: json['no_hp']?.toString() ?? '',
@@ -48,10 +49,10 @@ class BookingModel {
     );
   }
 
-  // Konversi dari BookingModel ke Map untuk disimpan di Supabase
   Map<String, dynamic> toJson() {
     return {
       'kamar_id': kamarId,
+      if (kosId != null) 'kos_id': kosId,
       'user_id': userId,
       'nama': nama,
       'no_hp': noHp,
@@ -60,14 +61,11 @@ class BookingModel {
     };
   }
 
-  // Helper status booking
   bool get isPending => status.toLowerCase() == 'pending';
   bool get isDisetujui => status.toLowerCase() == 'disetujui';
   bool get isDitolak => status.toLowerCase() == 'ditolak';
-
   bool get isSelesai => status.toLowerCase() == 'selesai';
 
-  // Helper label status bahasa Indonesia
   String get statusLabel {
     switch (status.toLowerCase()) {
       case 'disetujui':
@@ -81,7 +79,6 @@ class BookingModel {
     }
   }
 
-  // Format tanggal masuk DD/MM/YYYY sederhana
   String get tanggalMasukFormatted {
     final d = tanggalMasuk.day.toString().padLeft(2, '0');
     final m = tanggalMasuk.month.toString().padLeft(2, '0');

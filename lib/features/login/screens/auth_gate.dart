@@ -1,14 +1,19 @@
 import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../shell/main_shell.dart';
+import '../models/kos_model.dart';
 import '../models/user_profile.dart';
 import '../services/auth_service.dart';
-import 'home_screen.dart';
+import '../services/kos_service.dart';
+import 'kos_gate_screen.dart';
 import 'login_screen.dart';
 
-/// Penjaga pintu: belum login -> LoginScreen, sudah login -> HomeScreen.
+/// Mengarahkan pengguna ke:
+/// 1. LoginScreen bila belum login
+/// 2. KosGateScreen bila belum gabung kos / menunggu verifikasi admin
+/// 3. MainShell (Home + Dashboard) bila kos sudah aktif
 class AuthGate extends StatefulWidget {
   const AuthGate({super.key});
 
@@ -20,6 +25,7 @@ class _AuthGateState extends State<AuthGate> {
   StreamSubscription<AuthState>? _sub;
   String? _userId;
   UserProfile? _profile;
+  KosModel? _kos;
   bool _loading = true;
   Object? _error;
 
@@ -43,10 +49,9 @@ class _AuthGateState extends State<AuthGate> {
       return;
     }
     final id = state.session?.user.id;
-    if (id == _userId) return; // bukan pergantian akun, abaikan
+    if (id == _userId) return;
     _userId = id;
     if (!mounted) return;
-    // Tutup layar yang menumpuk (misalnya Register) sebelum ganti halaman.
     Navigator.of(context).popUntil((route) => route.isFirst);
     _muatProfil();
   }
@@ -56,6 +61,7 @@ class _AuthGateState extends State<AuthGate> {
       if (!mounted) return;
       setState(() {
         _profile = null;
+        _kos = null;
         _error = null;
         _loading = false;
       });
@@ -67,9 +73,14 @@ class _AuthGateState extends State<AuthGate> {
     });
     try {
       final p = await AuthService.instance.fetchProfile();
+      KosModel? k;
+      if (p?.kosId != null && p!.kosId!.isNotEmpty) {
+        k = await KosService.instance.ambilKos(p.kosId!);
+      }
       if (!mounted) return;
       setState(() {
         _profile = p;
+        _kos = k;
         _loading = false;
       });
     } catch (e) {
@@ -97,7 +108,21 @@ class _AuthGateState extends State<AuthGate> {
         onKeluar: AuthService.instance.logout,
       );
     }
-    return HomeScreen(profile: profile);
+
+    final kos = _kos;
+    if (profile.kosId == null || kos == null || !kos.isDisetujui) {
+      return KosGateScreen(
+        profile: profile,
+        initialKos: kos,
+        onCompleted: _muatProfil,
+      );
+    }
+
+    return MainShell(
+      profile: profile,
+      kos: kos,
+      onRefreshGate: _muatProfil,
+    );
   }
 }
 
@@ -116,7 +141,8 @@ class _ProfilGagal extends StatelessWidget {
   Widget build(BuildContext context) {
     final pesan = error != null
         ? AuthService.pesanError(error!)
-        : 'Akun ini belum punya profil. Hubungi owner.';
+        : 'Akun ini belum punya profil. Hubungi admin.';
+
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -127,13 +153,21 @@ class _ProfilGagal extends StatelessWidget {
               children: [
                 const Icon(Icons.error_outline, size: 40),
                 const SizedBox(height: 12),
-                Text('Profil akun tidak bisa dimuat',
-                    style: Theme.of(context).textTheme.titleMedium),
+                Text(
+                  'Profil akun tidak bisa dimuat',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
                 const SizedBox(height: 8),
                 Text(pesan, textAlign: TextAlign.center),
                 const SizedBox(height: 20),
-                FilledButton(onPressed: onCobaLagi, child: const Text('Coba lagi')),
-                TextButton(onPressed: onKeluar, child: const Text('Keluar')),
+                FilledButton(
+                  onPressed: onCobaLagi,
+                  child: const Text('Coba lagi'),
+                ),
+                TextButton(
+                  onPressed: onKeluar,
+                  child: const Text('Keluar'),
+                ),
               ],
             ),
           ),

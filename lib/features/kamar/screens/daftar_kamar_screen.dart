@@ -7,14 +7,16 @@ import '../widgets/kamar_card.dart';
 import 'detail_kamar_screen.dart';
 import 'form_kamar_screen.dart';
 import 'kelola_booking_screen.dart';
+import 'pengaturan_kos_screen.dart';
 
 class DaftarKamarScreen extends StatefulWidget {
-  /// Variabel role (default false = penyewa, true = owner)
   final bool initialIsOwner;
+  final String? kosId;
 
   const DaftarKamarScreen({
     super.key,
     this.initialIsOwner = false,
+    this.kosId,
   });
 
   @override
@@ -22,16 +24,10 @@ class DaftarKamarScreen extends StatefulWidget {
 }
 
 class _DaftarKamarScreenState extends State<DaftarKamarScreen> {
-  // Instance service untuk komunikasi ke database Supabase
   final KamarService _kamarService = KamarService();
 
-  // Role tetap mengikuti nilai dari parameter widget (tidak bisa di-toggle manual lagi)
   late final bool isOwner;
-
-  // Filter status aktif ('Semua', 'Kosong', 'Terisi')
   String _selectedFilter = 'Semua';
-
-  // Future untuk menampung data kamar
   late Future<List<KamarModel>> _futureKamar;
 
   @override
@@ -41,11 +37,11 @@ class _DaftarKamarScreenState extends State<DaftarKamarScreen> {
     _refreshData();
   }
 
-  // Fungsi untuk memuat ulang data dari Supabase
   void _refreshData() {
     setState(() {
       _futureKamar = _kamarService.getDaftarKamar(
         statusFilter: _selectedFilter == 'Semua' ? null : _selectedFilter,
+        kosId: widget.kosId,
       );
     });
   }
@@ -60,31 +56,38 @@ class _DaftarKamarScreenState extends State<DaftarKamarScreen> {
           style: TextStyle(fontWeight: FontWeight.bold),
         ),
         actions: [
-          // Tombol Kelola Booking khusus Owner (Langkah 5)
           if (isOwner)
             IconButton(
               icon: const Icon(Icons.receipt_long_outlined),
               tooltip: 'Kelola Booking Sewa',
               onPressed: () async {
-                // Membuka Halaman Owner Kelola Booking
                 await Navigator.push(
                   context,
                   MaterialPageRoute(
-                    builder: (context) => const KelolaBookingScreen(),
+                    builder: (context) => KelolaBookingScreen(kosId: widget.kosId),
                   ),
                 );
-                // Refresh data kamar karena status kamar bisa berubah menjadi 'terisi' saat disetujui
                 _refreshData();
+              },
+            ),
+          if (isOwner)
+            IconButton(
+              icon: const Icon(Icons.settings_outlined),
+              tooltip: 'Pengaturan & Info Kos',
+              onPressed: () async {
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => PengaturanKosScreen(kosId: widget.kosId),
+                  ),
+                );
               },
             ),
         ],
       ),
       body: Column(
         children: [
-          // Filter Status Bar
           _buildFilterBar(),
-
-          // Konten List Kamar
           Expanded(
             child: RefreshIndicator(
               onRefresh: () async {
@@ -94,14 +97,10 @@ class _DaftarKamarScreenState extends State<DaftarKamarScreen> {
               child: FutureBuilder<List<KamarModel>>(
                 future: _futureKamar,
                 builder: (context, snapshot) {
-                  // Kondisi 1: Sedang memuat data
                   if (snapshot.connectionState == ConnectionState.waiting) {
-                    return const Center(
-                      child: CircularProgressIndicator(),
-                    );
+                    return const Center(child: CircularProgressIndicator());
                   }
 
-                  // Kondisi 2: Terjadi error saat ambil data
                   if (snapshot.hasError) {
                     return Center(
                       child: Padding(
@@ -139,7 +138,6 @@ class _DaftarKamarScreenState extends State<DaftarKamarScreen> {
 
                   final listKamar = snapshot.data ?? [];
 
-                  // Kondisi 3: Data kosong
                   if (listKamar.isEmpty) {
                     return ListView(
                       children: [
@@ -161,7 +159,7 @@ class _DaftarKamarScreenState extends State<DaftarKamarScreen> {
                               const SizedBox(height: 4),
                               Text(
                                 _selectedFilter == 'Semua'
-                                    ? 'Data kamar di tabel Supabase masih kosong.'
+                                    ? 'Tambahkan kamar pertama Anda.'
                                     : 'Tidak ada kamar dengan status "$_selectedFilter".',
                                 style: TextStyle(fontSize: 13, color: Colors.grey.shade500),
                               ),
@@ -172,7 +170,6 @@ class _DaftarKamarScreenState extends State<DaftarKamarScreen> {
                     );
                   }
 
-                  // Kondisi 4: Data berhasil dimuat
                   return ListView.builder(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     itemCount: listKamar.length,
@@ -181,7 +178,6 @@ class _DaftarKamarScreenState extends State<DaftarKamarScreen> {
                       return KamarCard(
                         kamar: kamar,
                         onTap: () async {
-                          // Navigasi ke Halaman Detail Kamar
                           await Navigator.push(
                             context,
                             MaterialPageRoute(
@@ -191,7 +187,6 @@ class _DaftarKamarScreenState extends State<DaftarKamarScreen> {
                               ),
                             ),
                           );
-                          // Refresh daftar jika ada perubahan saat kembali
                           _refreshData();
                         },
                       );
@@ -203,19 +198,15 @@ class _DaftarKamarScreenState extends State<DaftarKamarScreen> {
           ),
         ],
       ),
-
-      // Tombol Tambah Kamar (khusus Owner)
       floatingActionButton: isOwner
           ? FloatingActionButton.extended(
               onPressed: () async {
-                // Membuka Form Tambah Kamar Kosong
                 final result = await Navigator.push(
                   context,
                   MaterialPageRoute(
                     builder: (context) => const FormKamarScreen(),
                   ),
                 );
-                // Jika berhasil disimpan, refresh otomatis daftar kamar
                 if (result == true) {
                   _refreshData();
                 }
@@ -227,7 +218,6 @@ class _DaftarKamarScreenState extends State<DaftarKamarScreen> {
     );
   }
 
-  // Bar pilihan filter (Semua / Kosong / Terisi)
   Widget _buildFilterBar() {
     final filters = ['Semua', 'Kosong', 'Terisi'];
     return Container(
